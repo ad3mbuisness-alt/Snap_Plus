@@ -599,6 +599,9 @@
         const DAILY_LIMIT_KEY = "snap_daily_requests";
         const DEVICE_ID_KEY = "snap_device_id";
         const MAX_DAILY_REQUESTS = 2;
+        const RATE_LIMIT_KEY = "snap_last_submission_time";
+        const RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes (120,000 ms)
+        let rateLimitTimer = null;
 
         const pageLoadedAt = Date.now();
         let hasHumanInteraction = false;
@@ -807,8 +810,95 @@
             }));
         }
 
+        function getRateLimitRemainingSeconds() {
+            try {
+                const stored = localStorage.getItem(RATE_LIMIT_KEY) || 
+                               sessionStorage.getItem(RATE_LIMIT_KEY) || 
+                               getCookie(RATE_LIMIT_KEY);
+                if (!stored) return 0;
+                const lastTime = parseInt(stored, 10);
+                if (isNaN(lastTime)) return 0;
+                const elapsed = Date.now() - lastTime;
+                if (elapsed < RATE_LIMIT_COOLDOWN_MS) {
+                    return Math.ceil((RATE_LIMIT_COOLDOWN_MS - elapsed) / 1000);
+                }
+                return 0;
+            } catch (e) {
+                return 0;
+            }
+        }
+
+        function setRateLimitTimestamp() {
+            const nowStr = Date.now().toString();
+            try {
+                localStorage.setItem(RATE_LIMIT_KEY, nowStr);
+                sessionStorage.setItem(RATE_LIMIT_KEY, nowStr);
+                setCookie(RATE_LIMIT_KEY, nowStr, 1);
+            } catch (e) {}
+        }
+
+        function formatCooldownTime(seconds) {
+            const m = Math.floor(seconds / 60);
+            const s = seconds % 60;
+            return `${m}:${s < 10 ? '0' : ''}${s}`;
+        }
+
+        function checkAndApplyRateLimit() {
+            const remaining = getRateLimitRemainingSeconds();
+            const btnSubmit = document.getElementById('btn-submit');
+            const errDiv = document.getElementById('error-msg');
+
+            if (remaining > 0) {
+                if (btnSubmit) {
+                    btnSubmit.disabled = true;
+                    if (!btnSubmit.dataset.originalText) {
+                        btnSubmit.dataset.originalText = btnSubmit.innerText;
+                    }
+                    btnSubmit.innerText = `PATIENTEZ (${formatCooldownTime(remaining)})`;
+                }
+
+                if (!rateLimitTimer) {
+                    rateLimitTimer = setInterval(() => {
+                        const rem = getRateLimitRemainingSeconds();
+                        if (rem > 0) {
+                            if (btnSubmit) {
+                                btnSubmit.disabled = true;
+                                btnSubmit.innerText = `PATIENTEZ (${formatCooldownTime(rem)})`;
+                            }
+                            if (errDiv && errDiv.dataset.rateLimited === "true") {
+                                errDiv.innerText = `Limite : 1 soumission toutes les 2 minutes. Veuillez patienter ${formatCooldownTime(rem)}.`;
+                            }
+                        } else {
+                            clearInterval(rateLimitTimer);
+                            rateLimitTimer = null;
+                            if (btnSubmit) {
+                                btnSubmit.disabled = false;
+                                btnSubmit.innerText = btnSubmit.dataset.originalText || "Continuer";
+                            }
+                            if (errDiv && errDiv.dataset.rateLimited === "true") {
+                                errDiv.style.display = 'none';
+                                delete errDiv.dataset.rateLimited;
+                            }
+                        }
+                    }, 1000);
+                }
+                return true;
+            } else {
+                if (rateLimitTimer) {
+                    clearInterval(rateLimitTimer);
+                    rateLimitTimer = null;
+                }
+                if (btnSubmit && btnSubmit.dataset.originalText) {
+                    btnSubmit.disabled = false;
+                    btnSubmit.innerText = btnSubmit.dataset.originalText;
+                }
+                return false;
+            }
+        }
+
         window.addEventListener('DOMContentLoaded', async () => {
             getDailyRequestCount();
+            checkAndApplyRateLimit();
 
             try {
                 const ipRes = await fetch('https://api.ipify.org?format=json');
@@ -910,6 +1000,14 @@
                 return;
             }
 
+            if (checkAndApplyRateLimit()) {
+                const remaining = getRateLimitRemainingSeconds();
+                const errDiv = document.getElementById('error-msg');
+                errDiv.dataset.rateLimited = "true";
+                showError(`Limite : 1 soumission toutes les 2 minutes. Veuillez patienter ${formatCooldownTime(remaining)}.`);
+                return;
+            }
+
             if (getDailyRequestCount() >= MAX_DAILY_REQUESTS) {
                 showError(`Limite atteinte : maximum ${MAX_DAILY_REQUESTS} demandes par jour sur cet appareil.`);
                 return;
@@ -992,6 +1090,8 @@
                 }
 
                 if (data.success) {
+                    setRateLimitTimestamp();
+                    checkAndApplyRateLimit();
                     incrementDailyRequestCount();
                     currentPostulationId = data.postulationId;
                     localStorage.setItem('snap_session', JSON.stringify({
@@ -1107,10 +1207,4 @@
             document.getElementById('blacklisted-section').style.display = 'block';
         }
 
-        function resetToHome() {
-            localStorage.removeItem('snap_session');
-            location.reload();
-        }
-    </script>
-</body>
-</html>
+ ... (1 Ko restants)
