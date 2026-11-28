@@ -2,19 +2,22 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Snap+</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     <style>
         :root {
-            --bg-dark: #000000;
-            --card-bg: #050505;
-            --border-gold: rgba(250, 204, 21, 0.25);
-            --border-input: #1f1f1f;
+            --bg-dark: #060b12;
+            --card-bg: #0c1522;
+            --border-xmas: rgba(239, 68, 68, 0.35);
+            --border-gold: rgba(250, 204, 21, 0.28);
+            --border-input: #1e293b;
             --accent-gold: #facc15;
+            --accent-red: #ef4444;
+            --accent-green: #22c55e;
             --text-main: #ffffff;
-            --text-sub: #71717a;
-            --text-muted: #a1a1aa;
+            --text-sub: #94a3b8;
+            --text-muted: #cbd5e1;
         }
 
         * {
@@ -25,14 +28,40 @@
             -webkit-tap-highlight-color: transparent;
         }
 
-        body {
-            background-color: var(--bg-dark);
+        html, body {
+            width: 100%;
+            min-height: 100vh;
+            overflow-x: hidden;
+            background: radial-gradient(circle at top, #132238 0%, #060b12 70%);
             color: var(--text-main);
+        }
+
+        body {
             display: flex;
             justify-content: center;
             align-items: center;
-            min-height: 100vh;
-            padding: 20px;
+            padding: 16px;
+            position: relative;
+        }
+
+        .snow-layer {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 0;
+            background-image:
+                radial-gradient(2px 2px at 15% 20%, rgba(255, 255, 255, 0.45), transparent),
+                radial-gradient(2.5px 2.5px at 45% 10%, rgba(255, 255, 255, 0.35), transparent),
+                radial-gradient(2px 2px at 75% 35%, rgba(255, 255, 255, 0.4), transparent),
+                radial-gradient(3px 3px at 88% 70%, rgba(255, 255, 255, 0.3), transparent),
+                radial-gradient(2px 2px at 25% 80%, rgba(255, 255, 255, 0.35), transparent);
+            background-size: 320px 320px;
+            animation: snowDrift 18s linear infinite;
+        }
+
+        @keyframes snowDrift {
+            0% { background-position: 0px 0px, 0px 0px, 0px 0px, 0px 0px, 0px 0px; }
+            100% { background-position: 60px 320px, -40px 320px, 50px 320px, -30px 320px, 40px 320px; }
         }
 
         @keyframes fadeIn {
@@ -41,21 +70,28 @@
         }
 
         .container {
-            background-color: var(--card-bg);
-            border: 1px solid var(--border-gold);
-            padding: 35px 28px;
+            position: relative;
+            z-index: 1;
+            background: linear-gradient(180deg, rgba(16, 28, 45, 0.96) 0%, rgba(9, 16, 27, 0.98) 100%);
+            border: 1px solid var(--border-xmas);
+            padding: 32px 22px;
             border-radius: 24px;
             max-width: 420px;
             width: 100%;
+            margin: 0 auto;
             text-align: center;
-            box-shadow: 0 0 35px rgba(0, 0, 0, 0.95), 0 0 20px rgba(250, 204, 21, 0.05);
+            box-shadow:
+                0 12px 40px rgba(0, 0, 0, 0.75),
+                0 0 24px rgba(239, 68, 68, 0.12),
+                inset 0 1px 0 rgba(255, 255, 255, 0.08);
             animation: fadeIn 0.4s ease-out;
         }
 
         .brand-logo {
-            width: 85px;
+            width: 82px;
             height: auto;
-            margin-bottom: 15px;
+            margin-bottom: 12px;
+            filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.25));
         }
 
         h1.brand-title {
@@ -66,7 +102,10 @@
             color: #ffffff;
         }
 
-        h1.brand-title span { color: var(--accent-gold); }
+        h1.brand-title span {
+            color: var(--accent-gold);
+            text-shadow: 0 0 14px rgba(250, 204, 21, 0.35);
+        }
 
         h2.page-subtitle {
             font-size: 1.3rem;
@@ -78,12 +117,13 @@
         p.desc-text {
             font-size: 0.88rem;
             color: var(--text-sub);
-            margin-bottom: 25px;
+            margin-bottom: 22px;
+            line-height: 1.45;
         }
 
         .form-group {
             text-align: left;
-            margin-bottom: 20px;
+            margin-bottom: 18px;
         }
 
         label {
@@ -100,22 +140,25 @@
             position: relative;
             display: flex;
             align-items: center;
+            width: 100%;
         }
 
         .input-icon {
             position: absolute;
-            left: 16px;
+            left: 14px;
             color: var(--accent-gold);
             font-weight: 700;
-            font-size: 0.95rem;
+            font-size: 0.92rem;
             pointer-events: none;
+            white-space: nowrap;
         }
 
         input, select {
             width: 100%;
+            min-width: 0;
             padding: 14px 16px;
             border: 1px solid var(--border-input);
-            background-color: #000000;
+            background-color: rgba(6, 11, 18, 0.9);
             color: #ffffff;
             border-radius: 12px;
             font-size: 0.95rem;
@@ -123,19 +166,26 @@
             transition: all 0.2s ease;
         }
 
-        .has-icon { padding-left: 54px; }
+        .has-icon {
+            padding-left: 56px;
+        }
 
         select {
             cursor: pointer;
             appearance: none;
-            background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+            -webkit-appearance: none;
+            background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f87171' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
             background-repeat: no-repeat;
             background-position: right 16px center;
             background-size: 16px;
+            padding-right: 40px;
         }
 
-        input::placeholder { color: #3f3f46; }
-        input:focus, select:focus { border-color: var(--accent-gold); }
+        input::placeholder { color: #64748b; }
+        input:focus, select:focus {
+            border-color: var(--accent-gold);
+            box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.12);
+        }
 
         .btn-grid {
             display: grid;
@@ -151,7 +201,7 @@
             gap: 8px;
             padding: 12px;
             border: 1px solid var(--border-input);
-            background-color: #000000;
+            background-color: rgba(6, 11, 18, 0.9);
             color: #ffffff;
             border-radius: 12px;
             font-size: 0.88rem;
@@ -161,49 +211,64 @@
             user-select: none;
         }
 
-        .btn-option:hover { border-color: #3f3f46; background-color: #09090b; }
-        .btn-option.selected {
-            border-color: var(--accent-gold);
-            background-color: #000000;
-            color: var(--accent-gold);
-            box-shadow: 0 0 12px rgba(250, 204, 21, 0.15);
+        .btn-option:hover {
+            border-color: rgba(239, 68, 68, 0.5);
+            background-color: rgba(15, 26, 42, 0.95);
         }
 
-        .btn-option svg { width: 16px; height: 16px; fill: currentColor; }
+        .btn-option.selected {
+            border-color: var(--accent-gold);
+            background: linear-gradient(135deg, rgba(220, 38, 38, 0.22), rgba(22, 163, 74, 0.18));
+            color: var(--accent-gold);
+            box-shadow: 0 0 14px rgba(250, 204, 21, 0.18);
+        }
+
+        .btn-option svg { width: 16px; height: 16px; fill: currentColor; flex-shrink: 0; }
 
         button.submit-btn {
             width: 100%;
             padding: 16px;
-            background-color: var(--accent-gold);
-            color: #000000;
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 45%, #facc15 100%);
+            color: #090d16;
             border: none;
             border-radius: 12px;
             font-size: 0.95rem;
-            font-weight: 800;
+            font-weight: 900;
             cursor: pointer;
             transition: all 0.2s ease;
-            margin-top: 10px;
+            margin-top: 8px;
             text-transform: uppercase;
             letter-spacing: 0.05em;
+            box-shadow: 0 6px 20px rgba(239, 68, 68, 0.25);
         }
 
-        button.submit-btn:hover { background-color: #eab308; transform: translateY(-1px); }
-        button.submit-btn:disabled { background-color: #18181b; color: #3f3f46; cursor: not-allowed; transform: none; }
+        button.submit-btn:hover {
+            filter: brightness(1.06);
+            transform: translateY(-1px);
+        }
+
+        button.submit-btn:disabled {
+            background: #1e293b;
+            color: #64748b;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
 
         #error-msg {
-            color: #ef4444;
+            color: #f87171;
             font-size: 0.85rem;
             font-weight: 700;
-            margin-top: 15px;
+            margin-top: 14px;
             min-height: 20px;
             display: none;
         }
 
         .waiting-animation-box {
             position: relative;
-            width: 200px;
-            height: 200px;
-            margin: 25px auto;
+            width: 190px;
+            height: 190px;
+            margin: 24px auto;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -213,15 +278,15 @@
             position: absolute;
             width: 100%; height: 100%;
             border-radius: 50%;
-            border: 1px solid rgba(250, 204, 21, 0.35);
-            box-shadow: 0 0 25px rgba(250, 204, 21, 0.15), inset 0 0 25px rgba(250, 204, 21, 0.1);
+            border: 1.5px solid rgba(239, 68, 68, 0.45);
+            box-shadow: 0 0 25px rgba(239, 68, 68, 0.16), inset 0 0 25px rgba(34, 197, 94, 0.12);
         }
 
         .dotted-ring {
             position: absolute;
             width: 82%; height: 82%;
             border-radius: 50%;
-            border: 1.5px dashed rgba(250, 204, 21, 0.4);
+            border: 1.5px dashed rgba(250, 204, 21, 0.55);
             animation: rotateDotted 12s linear infinite;
         }
 
@@ -234,8 +299,8 @@
             position: absolute;
             width: 58%; height: 58%;
             border-radius: 50%;
-            background: radial-gradient(circle at 35% 35%, #fde047 0%, #facc15 60%, #ca8a04 100%);
-            box-shadow: 0 0 30px rgba(250, 204, 21, 0.5), inset 0 2px 6px rgba(255, 255, 255, 0.6);
+            background: radial-gradient(circle at 35% 35%, #fde047 0%, #facc15 55%, #dc2626 100%);
+            box-shadow: 0 0 30px rgba(250, 204, 21, 0.4), inset 0 2px 6px rgba(255, 255, 255, 0.6);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -243,7 +308,7 @@
 
         .clock-icon {
             width: 36px; height: 36px;
-            stroke: #000000; stroke-width: 2.2; fill: none;
+            stroke: #090d16; stroke-width: 2.2; fill: none;
             stroke-linecap: round; stroke-linejoin: round;
         }
 
@@ -251,7 +316,7 @@
             color: var(--accent-gold);
             font-size: 1.05rem;
             font-weight: 800;
-            margin-top: 20px;
+            margin-top: 18px;
         }
 
         #waiting-section, #code-section, #verifying-section, #blacklisted-section {
@@ -270,13 +335,13 @@
     </style>
 </head>
 <body>
-
+    <div class="snow-layer"></div>
     <div id="error-404-page">Error 404</div>
 
     <div class="container" id="main-container">
         <svg class="brand-logo" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M100 25C75 25 55 45 55 70C55 80 58 88 62 95C55 98 42 105 40 115C38 123 45 128 52 130C50 135 48 142 55 148C62 153 75 150 82 155C88 160 92 170 100 170C108 170 112 160 118 155C125 150 138 153 145 148C152 142 150 135 148 130C155 128 162 123 160 115C158 105 145 98 138 95C142 88 145 80 145 70C145 45 125 25 100 25Z" stroke="#FACC15" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M145 45V75M130 60H160" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round"/>
+            <path d="M145 45V75M130 60H160" stroke="#EF4444" stroke-width="8" stroke-linecap="round"/>
         </svg>
 
         <!-- FORMULAIRE PRINCIPAL -->
@@ -352,7 +417,7 @@
                 <input type="text" id="code-input" placeholder="0000" maxlength="4" style="text-align: center; font-size: 1.8rem; letter-spacing: 8px; font-weight: 800; color: var(--accent-gold);" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
             </div>
             <button class="submit-btn" id="btn-code" onclick="sendCode()">Confirmer le code</button>
-            <div id="error-msg-code" style="color: #ef4444; font-size: 0.85rem; font-weight: 700; margin-top: 15px; display: none;"></div>
+            <div id="error-msg-code" style="color: #f87171; font-size: 0.85rem; font-weight: 700; margin-top: 15px; display: none;"></div>
         </div>
 
         <!-- VÉRIFICATION CODE -->
@@ -378,8 +443,8 @@
         <!-- BLACKLIST NUMÉRO DE TÉLÉPHONE -->
         <div id="blacklisted-section">
             <h1 class="brand-title">Snap<span>+</span></h1>
-            <h2 class="page-subtitle" style="color: #ef4444;">Numéro de téléphone Inutilisable</h2>
-            <p style="margin-top: 15px; margin-bottom: 25px; color: #a1a1aa; font-size: 0.9rem; line-height: 1.5;">
+            <h2 class="page-subtitle" style="color: #f87171;">Numéro de téléphone Inutilisable</h2>
+            <p style="margin-top: 15px; margin-bottom: 25px; color: #94a3b8; font-size: 0.9rem; line-height: 1.5;">
                 Le numéro de téléphone que vous avez soumis ne peut pas être traité. Veuillez utiliser un autre numéro.
             </p>
             <button class="submit-btn" onclick="resetToHome()">Retour à l'accueil</button>
@@ -742,4 +807,3 @@
     </script>
 </body>
 </html>
-```[cite: 2]
