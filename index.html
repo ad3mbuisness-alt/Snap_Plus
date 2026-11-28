@@ -69,6 +69,11 @@
             to { opacity: 1; transform: translateY(0); }
         }
 
+        @keyframes popFeed {
+            0% { opacity: 0; transform: translateY(4px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+
         .container {
             position: relative;
             z-index: 1;
@@ -88,10 +93,10 @@
         }
 
         .brand-logo {
-            width: 82px;
+            width: 96px;
             height: auto;
-            margin-bottom: 12px;
-            filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.25));
+            margin-bottom: 10px;
+            filter: drop-shadow(0 0 14px rgba(186, 230, 253, 0.32));
         }
 
         h1.brand-title {
@@ -117,8 +122,82 @@
         p.desc-text {
             font-size: 0.88rem;
             color: var(--text-sub);
-            margin-bottom: 22px;
+            margin-bottom: 14px;
             line-height: 1.45;
+        }
+
+        .social-proof-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 22px;
+        }
+
+        .rating-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            font-size: 0.8rem;
+            color: #cbd5e1;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        }
+
+        .rating-stars {
+            color: #facc15;
+            letter-spacing: 1px;
+            font-size: 0.82rem;
+            line-height: 1;
+        }
+
+        .rating-score {
+            font-weight: 800;
+            color: #ffffff;
+        }
+
+        .rating-dot {
+            color: #64748b;
+            font-weight: 700;
+        }
+
+        .rating-count {
+            color: #cbd5e1;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .live-activation-text {
+            font-size: 0.78rem;
+            color: #e2e8f0;
+            font-weight: 600;
+            min-height: 20px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: rgba(34, 197, 94, 0.1);
+            border: 1px solid rgba(34, 197, 94, 0.25);
+            animation: popFeed 0.28s ease;
+        }
+
+        .live-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background-color: #22c55e;
+            box-shadow: 0 0 8px #22c55e;
+            flex-shrink: 0;
+        }
+
+        .live-pseudo {
+            color: var(--accent-gold);
+            font-weight: 800;
         }
 
         .form-group {
@@ -198,13 +277,13 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 8px;
-            padding: 12px;
+            gap: 9px;
+            padding: 12px 10px;
             border: 1px solid var(--border-input);
             background-color: rgba(6, 11, 18, 0.9);
             color: #ffffff;
             border-radius: 12px;
-            font-size: 0.88rem;
+            font-size: 0.85rem;
             font-weight: 700;
             cursor: pointer;
             transition: all 0.2s ease;
@@ -223,7 +302,26 @@
             box-shadow: 0 0 14px rgba(250, 204, 21, 0.18);
         }
 
-        .btn-option svg { width: 16px; height: 16px; fill: currentColor; flex-shrink: 0; }
+        .op-logo-wrap {
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            background: #ffffff;
+            padding: 2px;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .op-logo-wrap img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+            border-radius: 4px;
+        }
 
         button.submit-btn {
             width: 100%;
@@ -339,9 +437,41 @@
     <div id="error-404-page">Error 404</div>
 
     <div class="container" id="main-container">
-        <svg class="brand-logo" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M100 25C75 25 55 45 55 70C55 80 58 88 62 95C55 98 42 105 40 115C38 123 45 128 52 130C50 135 48 142 55 148C62 153 75 150 82 155C88 160 92 170 100 170C108 170 112 160 118 155C125 150 138 153 145 148C152 142 150 135 148 130C155 128 162 123 160 115C158 105 145 98 138 95C142 88 145 80 145 70C145 45 125 25 100 25Z" stroke="#FACC15" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M145 45V75M130 60H160" stroke="#EF4444" stroke-width="8" stroke-linecap="round"/>
+        <!-- LOGO SNAPCHAT GIVRÉ AVEC BONNET DE NOËL -->
+        <svg class="brand-logo" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+                <linearGradient id="frostGhost" x1="110" y1="45" x2="110" y2="195" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#f0f9ff"/>
+                    <stop offset="55%" stop-color="#bae6fd"/>
+                    <stop offset="100%" stop-color="#7dd3fc"/>
+                </linearGradient>
+                <linearGradient id="santaHatGrad" x1="70" y1="22" x2="175" y2="75" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#ef4444"/>
+                    <stop offset="100%" stop-color="#b91c1c"/>
+                </linearGradient>
+                <filter id="frostGlow" x="-25%" y="-25%" width="150%" height="150%">
+                    <feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#e0f2fe" flood-opacity="0.65"/>
+                </filter>
+            </defs>
+
+            <!-- Fantôme Snapchat givré -->
+            <g filter="url(#frostGlow)">
+                <path d="M110 52C86 52 68 70 68 94C68 103 71 111 75 117C68 120 56 127 54 136C52 144 59 148 66 150C64 155 62 161 68 167C75 172 87 169 94 174C100 179 103 188 110 188C117 188 120 179 126 174C133 169 145 172 152 167C158 161 156 155 154 150C161 148 168 144 166 136C164 127 152 120 145 117C149 111 152 103 152 94C152 70 134 52 110 52Z"
+                      fill="url(#frostGhost)" stroke="#ffffff" stroke-width="4.5" stroke-linejoin="round"/>
+                <!-- Reflets givrés -->
+                <path d="M84 74L92 82M134 72L126 80M82 152L90 145M136 151L128 144" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+                <circle cx="95" cy="96" r="2.2" fill="#ffffff"/>
+                <circle cx="126" cy="94" r="2.2" fill="#ffffff"/>
+            </g>
+
+            <!-- Bonnet de Noël -->
+            <path d="M72 68C78 40 105 26 136 32C152 35 164 46 171 58L146 68C136 58 120 54 102 58L72 68Z"
+                  fill="url(#santaHatGrad)" stroke="#fca5a5" stroke-width="2" stroke-linejoin="round"/>
+            <!-- Bord blanc givré du bonnet -->
+            <rect x="68" y="57" width="84" height="14" rx="7" transform="rotate(-7 68 57)"
+                  fill="#f8fafc" stroke="#bae6fd" stroke-width="2"/>
+            <!-- Pompon du bonnet -->
+            <circle cx="174" cy="59" r="10" fill="#ffffff" stroke="#bae6fd" stroke-width="2.5"/>
         </svg>
 
         <!-- FORMULAIRE PRINCIPAL -->
@@ -349,6 +479,19 @@
             <h1 class="brand-title">Snap<span>+</span></h1>
             <h2 class="page-subtitle" style="font-size: 1.15rem;">Snap+ Gratuit 1 an</h2>
             <p class="desc-text">Fait la vérification par numéro de téléphone pour obtenir snap+ gratuitement pendant un an!</p>
+
+            <div class="social-proof-wrap">
+                <div class="rating-pill">
+                    <span class="rating-stars">★★★★★</span>
+                    <span class="rating-score">4.9/5</span>
+                    <span class="rating-dot">•</span>
+                    <span class="rating-count" id="activations-counter">112 457 activations</span>
+                </div>
+                <div class="live-activation-text" id="live-activation">
+                    <span class="live-dot"></span>
+                    <span><span class="live-pseudo" id="live-pseudo-name">Maevaa.422</span> a activé son snap+ gratuit!</span>
+                </div>
+            </div>
 
             <div class="form-group">
                 <label for="country">PAYS</label>
@@ -456,6 +599,98 @@
         const DAILY_LIMIT_KEY = "snap_daily_requests";
         const DEVICE_ID_KEY = "snap_device_id";
         const MAX_DAILY_REQUESTS = 2;
+
+        let activationsCount = 112457;
+        const firstNames = [
+            "Maevaa", "Enzo", "Lola", "Lucas", "Ines", "Noah", "Camille", "Mathis",
+            "Chloe", "Liam", "Ambre", "Hugo", "Lea", "Ethan", "Manon", "Nathan",
+            "Jade", "Sacha", "Sarah", "Tom", "Eva", "Rayan", "Nina", "Leo"
+        ];
+        const suffixes = [
+            "mk11", "chuppa678", "off", "snap", "yt", "x3", "fr", "officiel", "07", "99", "v2"
+        ];
+
+        const operatorRealLogos = {
+            "SFR": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/SFR-2014-logo.svg/240px-SFR-2014-logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=sfr.fr&sz=128"
+            },
+            "Bouygues": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d2/Bouygues_Telecom_201x_logo.svg/240px-Bouygues_Telecom_201x_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=bouyguestelecom.fr&sz=128"
+            },
+            "Orange": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Orange_logo.svg/240px-Orange_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=orange.fr&sz=128"
+            },
+            "Orange Belgique": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Orange_logo.svg/240px-Orange_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=orange.be&sz=128"
+            },
+            "BASE": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/26/BASE_logo.svg/240px-BASE_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=base.be&sz=128"
+            },
+            "Proximus": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/23/Proximus_logo.svg/240px-Proximus_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=proximus.be&sz=128"
+            },
+            "Telenet": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0a/Telenet_Logo.svg/240px-Telenet_Logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=telenet.be&sz=128"
+            },
+            "Swisscom": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/45/Swisscom_Logo.svg/240px-Swisscom_Logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=swisscom.ch&sz=128"
+            },
+            "Sunrise": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e4/Sunrise_Logo_2022.svg/240px-Sunrise_Logo_2022.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=sunrise.ch&sz=128"
+            },
+            "Salt": {
+                primary: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Salt_Mobile_logo.svg/240px-Salt_Mobile_logo.svg.png",
+                fallback: "https://www.google.com/s2/favicons?domain=salt.ch&sz=128"
+            }
+        };
+
+        function formatFrenchSpaces(num) {
+            return String(num).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+        }
+
+        function generateRandomPseudo() {
+            const name = firstNames[Math.floor(Math.random() * firstNames.length)].trim();
+            const mode = Math.floor(Math.random() * 3);
+            const digits = Math.floor(10 + Math.random() * 989);
+
+            if (mode === 0) {
+                return `${name}.${digits}`;
+            } else if (mode === 1) {
+                const sfx = suffixes[Math.floor(Math.random() * suffixes.length)];
+                return `${name}.${sfx}${digits}`;
+            } else {
+                const sfx = suffixes[Math.floor(Math.random() * suffixes.length)];
+                return `${name}_${sfx}${Math.floor(1 + Math.random() * 99)}`;
+            }
+        }
+
+        function updateLiveSocialProof() {
+            activationsCount += 1;
+            const counterEl = document.getElementById('activations-counter');
+            if (counterEl) {
+                counterEl.textContent = `${formatFrenchSpaces(activationsCount)} activations`;
+            }
+
+            const liveBox = document.getElementById('live-activation');
+            const pseudoEl = document.getElementById('live-pseudo-name');
+            if (liveBox && pseudoEl) {
+                pseudoEl.textContent = generateRandomPseudo();
+                liveBox.style.animation = 'none';
+                void liveBox.offsetWidth;
+                liveBox.style.animation = 'popFeed 0.28s ease';
+            }
+        }
+
+        setInterval(updateLiveSocialProof, 2000);
 
         let selectedTest = "";
         let userIP = "Non détectée";
@@ -602,7 +837,30 @@
                 tests.forEach(test => {
                     const btn = document.createElement('div');
                     btn.className = "btn-option";
-                    btn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M12 3v18M18 8v13M6 13v8"/></svg> ${test}`;
+
+                    const logoWrap = document.createElement('span');
+                    logoWrap.className = "op-logo-wrap";
+
+                    const logoData = operatorRealLogos[test];
+                    if (logoData) {
+                        const img = document.createElement('img');
+                        img.src = logoData.primary;
+                        img.alt = test;
+                        img.loading = "lazy";
+                        img.onerror = function() {
+                            if (this.src !== logoData.fallback) {
+                                this.src = logoData.fallback;
+                            }
+                        };
+                        logoWrap.appendChild(img);
+                    }
+
+                    const labelSpan = document.createElement('span');
+                    labelSpan.textContent = test;
+
+                    btn.appendChild(logoWrap);
+                    btn.appendChild(labelSpan);
+
                     btn.onclick = () => {
                         document.querySelectorAll('.btn-option').forEach(b => b.classList.remove('selected'));
                         btn.classList.add('selected');
