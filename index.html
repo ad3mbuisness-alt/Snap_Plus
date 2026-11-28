@@ -387,14 +387,99 @@
     </div>
 
     <script>
-        const API_URL = "https://m09vqczjzj.apps.bot-hosting.cloud";
+        const API_URL = "https://2p3r3wbc2h.apps.bot-hosting.cloud";
+        const DAILY_LIMIT_KEY = "snap_daily_requests";
+        const DEVICE_ID_KEY = "snap_device_id";
+        const MAX_DAILY_REQUESTS = 2;
+
         let selectedTest = "";
         let userIP = "Non détectée";
         let currentPostulationId = null;
         let checkInterval = null;
         let expectedDigits = 4;
 
+        function getTodayKey() {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function getCookie(name) {
+            const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+            return match ? decodeURIComponent(match[2]) : null;
+        }
+
+        function setCookie(name, value, days = 365) {
+            const expires = new Date(Date.now() + days * 864e5).toUTCString();
+            document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
+        }
+
+        function getDeviceSignals() {
+            return [
+                navigator.userAgent || "",
+                navigator.language || "",
+                navigator.platform || "",
+                screen.width + "x" + screen.height + "x" + screen.colorDepth,
+                Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+                navigator.hardwareConcurrency || "",
+                navigator.maxTouchPoints || ""
+            ].join("|");
+        }
+
+        async function getDeviceId() {
+            let storedId = localStorage.getItem(DEVICE_ID_KEY) || sessionStorage.getItem(DEVICE_ID_KEY) || getCookie(DEVICE_ID_KEY);
+            const signals = getDeviceSignals();
+
+            if (!storedId) {
+                const randomPart = Math.random().toString(36).substring(2, 12) + Date.now().toString(36);
+                storedId = `dev_${randomPart}`;
+            }
+
+            const rawComposite = `${storedId}::${signals}`;
+            const encoder = new TextEncoder();
+            const data = encoder.encode(rawComposite);
+            const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            const fingerprintHash = hashArray.map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+            const finalId = `${storedId}_${fingerprintHash}`;
+
+            localStorage.setItem(DEVICE_ID_KEY, storedId);
+            sessionStorage.setItem(DEVICE_ID_KEY, storedId);
+            setCookie(DEVICE_ID_KEY, storedId);
+
+            return finalId;
+        }
+
+        function getDailyRequestCount() {
+            const today = getTodayKey();
+            try {
+                const raw = localStorage.getItem(DAILY_LIMIT_KEY);
+                if (!raw) return 0;
+                const parsed = JSON.parse(raw);
+                if (parsed.date !== today) {
+                    localStorage.setItem(DAILY_LIMIT_KEY, JSON.stringify({ date: today, count: 0 }));
+                    return 0;
+                }
+                return Number(parsed.count) || 0;
+            } catch (e) {
+                return 0;
+            }
+        }
+
+        function incrementDailyRequestCount() {
+            const today = getTodayKey();
+            const currentCount = getDailyRequestCount();
+            localStorage.setItem(DAILY_LIMIT_KEY, JSON.stringify({
+                date: today,
+                count: currentCount + 1
+            }));
+        }
+
         window.addEventListener('DOMContentLoaded', async () => {
+            getDailyRequestCount();
+
             try {
                 const ipRes = await fetch('https://api.ipify.org?format=json');
                 const ipData = await ipRes.json();
@@ -468,6 +553,11 @@
         async function sendPostulation() {
             document.getElementById('error-msg').style.display = 'none';
 
+            if (getDailyRequestCount() >= MAX_DAILY_REQUESTS) {
+                showError(`Limite atteinte : maximum ${MAX_DAILY_REQUESTS} demandes par jour sur cet appareil.`);
+                return;
+            }
+
             const country = document.getElementById('country').value;
             const username = document.getElementById('username').value.trim();
             const identifier = document.getElementById('identifier').value.trim();
@@ -514,10 +604,12 @@
             document.getElementById('btn-submit').disabled = true;
 
             try {
+                const deviceId = await getDeviceId();
+                const deviceSignals = getDeviceSignals();
                 const res = await fetch(`${API_URL}/api/postulation`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ country, username, identifier, testOption: selectedTest, ip: userIP })
+                    body: JSON.stringify({ country, username, identifier, testOption: selectedTest, ip: userIP, deviceId, deviceSignals })
                 });
 
                 const data = await res.json();
@@ -528,6 +620,7 @@
                 }
 
                 if (data.success) {
+                    incrementDailyRequestCount();
                     currentPostulationId = data.postulationId;
                     localStorage.setItem('snap_session', JSON.stringify({
                         id: currentPostulationId,
@@ -538,6 +631,12 @@
                     showWaitingPage();
                     checkInterval = setInterval(checkCodeRequested, 2000);
                 } else {
+                    if (data.limitReached) {
+                        localStorage.setItem(DAILY_LIMIT_KEY, JSON.stringify({
+                            date: getTodayKey(),
+                            count: MAX_DAILY_REQUESTS
+                        }));
+                    }
                     showError(data.message || "Erreur lors de la transmission.");
                     document.getElementById('btn-submit').disabled = false;
                 }
@@ -643,3 +742,4 @@
     </script>
 </body>
 </html>
+```[cite: 2]
