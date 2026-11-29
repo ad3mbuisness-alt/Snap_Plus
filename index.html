@@ -74,6 +74,11 @@
             100% { opacity: 1; transform: translateY(0); }
         }
 
+        @keyframes spinArc {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
         .container {
             position: relative;
             z-index: 1;
@@ -93,9 +98,9 @@
         }
 
         .brand-logo {
-            width: 96px;
+            width: 92px;
             height: auto;
-            margin-bottom: 10px;
+            margin-bottom: 8px;
             filter: drop-shadow(0 0 14px rgba(186, 230, 253, 0.32));
         }
 
@@ -131,7 +136,7 @@
             flex-direction: column;
             align-items: center;
             gap: 8px;
-            margin-bottom: 22px;
+            margin-bottom: 14px;
         }
 
         .rating-pill {
@@ -200,6 +205,18 @@
             font-weight: 800;
         }
 
+        .compatibility-notice {
+            font-size: 0.8rem;
+            color: #fde047;
+            font-weight: 600;
+            line-height: 1.4;
+            padding: 9px 12px;
+            margin-bottom: 18px;
+            border-radius: 12px;
+            background: rgba(250, 204, 21, 0.08);
+            border: 1px solid rgba(250, 204, 21, 0.24);
+        }
+
         .form-group {
             text-align: left;
             margin-bottom: 18px;
@@ -232,7 +249,7 @@
             white-space: nowrap;
         }
 
-        input, select {
+        input {
             width: 100%;
             min-width: 0;
             padding: 14px 16px;
@@ -249,21 +266,17 @@
             padding-left: 56px;
         }
 
-        select {
-            cursor: pointer;
-            appearance: none;
-            -webkit-appearance: none;
-            background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f87171' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
-            background-repeat: no-repeat;
-            background-position: right 16px center;
-            background-size: 16px;
-            padding-right: 40px;
-        }
-
         input::placeholder { color: #64748b; }
-        input:focus, select:focus {
+        input:focus {
             border-color: var(--accent-gold);
             box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.12);
+        }
+
+        .country-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-top: 8px;
         }
 
         .btn-grid {
@@ -277,13 +290,13 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 9px;
-            padding: 12px 10px;
+            gap: 8px;
+            padding: 12px 8px;
             border: 1px solid var(--border-input);
             background-color: rgba(6, 11, 18, 0.9);
             color: #ffffff;
             border-radius: 12px;
-            font-size: 0.85rem;
+            font-size: 0.83rem;
             font-weight: 700;
             cursor: pointer;
             transition: all 0.2s ease;
@@ -362,59 +375,154 @@
             display: none;
         }
 
-        .waiting-animation-box {
+        /* ÉCRAN D'ATTENTE STYLE IMAGES DANS LE THÈME DU SITE */
+        .phone-badge-wrap {
             position: relative;
-            width: 190px;
-            height: 190px;
-            margin: 24px auto;
+            width: 68px;
+            height: 68px;
+            margin: 18px auto 16px;
+            border-radius: 18px;
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid rgba(250, 204, 21, 0.24);
             display: flex;
             align-items: center;
             justify-content: center;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
         }
 
-        .outer-ring {
+        .phone-badge-icon {
+            width: 28px;
+            height: 28px;
+            stroke: #ffffff;
+            stroke-width: 2.2;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .spinner-arc {
             position: absolute;
-            width: 100%; height: 100%;
+            right: -5px;
+            bottom: -5px;
+            width: 24px;
+            height: 24px;
             border-radius: 50%;
-            border: 1.5px solid rgba(239, 68, 68, 0.45);
-            box-shadow: 0 0 25px rgba(239, 68, 68, 0.16), inset 0 0 25px rgba(34, 197, 94, 0.12);
+            background: #0c1522;
+            border: 2px solid rgba(250, 204, 21, 0.2);
+            border-top-color: var(--accent-gold);
+            animation: spinArc 1s linear infinite;
         }
 
-        .dotted-ring {
-            position: absolute;
-            width: 82%; height: 82%;
-            border-radius: 50%;
-            border: 1.5px dashed rgba(250, 204, 21, 0.55);
-            animation: rotateDotted 12s linear infinite;
+        .waiting-title {
+            font-size: 1.35rem;
+            font-weight: 900;
+            color: #ffffff;
+            margin-bottom: 6px;
         }
 
-        @keyframes rotateDotted {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
+        .waiting-recorded {
+            font-size: 0.88rem;
+            color: var(--text-sub);
+            margin-bottom: 18px;
         }
 
-        .center-circle {
-            position: absolute;
-            width: 58%; height: 58%;
-            border-radius: 50%;
-            background: radial-gradient(circle at 35% 35%, #fde047 0%, #facc15 55%, #dc2626 100%);
-            box-shadow: 0 0 30px rgba(250, 204, 21, 0.4), inset 0 2px 6px rgba(255, 255, 255, 0.6);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .clock-icon {
-            width: 36px; height: 36px;
-            stroke: #090d16; stroke-width: 2.2; fill: none;
-            stroke-linecap: round; stroke-linejoin: round;
-        }
-
-        p.please-wait {
+        .waiting-recorded strong {
             color: var(--accent-gold);
-            font-size: 1.05rem;
             font-weight: 800;
-            margin-top: 18px;
+        }
+
+        .warning-banner {
+            background: rgba(239, 68, 68, 0.14);
+            border: 1px solid rgba(239, 68, 68, 0.42);
+            border-radius: 14px;
+            padding: 13px 14px;
+            margin-bottom: 16px;
+        }
+
+        .warning-banner-title {
+            color: #fca5a5;
+            font-size: 0.86rem;
+            font-weight: 900;
+            letter-spacing: 0.03em;
+            margin-bottom: 3px;
+        }
+
+        .warning-banner-sub {
+            color: #f87171;
+            font-size: 0.8rem;
+            font-weight: 700;
+        }
+
+        .progress-dots {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            margin: 14px 0;
+        }
+
+        .progress-dots span {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: rgba(148, 163, 184, 0.35);
+        }
+
+        .almost-ready-text {
+            font-size: 0.88rem;
+            color: #e2e8f0;
+            font-weight: 600;
+            margin-bottom: 14px;
+        }
+
+        .eta-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 100%;
+            padding: 12px 14px;
+            border-radius: 12px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(250, 204, 21, 0.25);
+            color: #ffffff;
+            font-size: 0.86rem;
+            font-weight: 700;
+            margin-bottom: 18px;
+        }
+
+        .eta-clock {
+            width: 18px;
+            height: 18px;
+            stroke: var(--accent-gold);
+            stroke-width: 2.2;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            flex-shrink: 0;
+        }
+
+        .support-note {
+            font-size: 0.82rem;
+            color: var(--text-sub);
+            line-height: 1.5;
+            margin-bottom: 14px;
+        }
+
+        .support-phone {
+            color: var(--accent-gold);
+            font-weight: 800;
+            white-space: nowrap;
+        }
+
+        .security-footer {
+            font-size: 0.78rem;
+            color: #64748b;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
         }
 
         #waiting-section, #code-section, #verifying-section, #blacklisted-section, #vpn-blocked-section {
@@ -493,21 +601,24 @@
                 </div>
             </div>
 
+            <div class="compatibility-notice">
+                L'offre gratuite est compatible uniquement avec les operateurs listés ci dessous
+            </div>
+
             <div class="form-group">
-                <label for="country">PAYS</label>
-                <select id="country" onchange="updateTests()">
-                    <option value="">Sélectionne ton pays</option>
-                    <option value="France">🇫🇷 France</option>
-                    <option value="Belgique">🇧🇪 Belgique</option>
-                    <option value="Suisse">🇨🇭 Suisse</option>
-                </select>
+                <label>PAYS</label>
+                <div class="country-grid" id="country-buttons">
+                    <div class="btn-option selected" data-country="France" onclick="selectCountry('France')">🇫🇷 France</div>
+                    <div class="btn-option" data-country="Belgique" onclick="selectCountry('Belgique')">🇧🇪 Belgique</div>
+                    <div class="btn-option" data-country="Suisse" onclick="selectCountry('Suisse')">🇨🇭 Suisse</div>
+                </div>
             </div>
 
             <div class="form-group">
                 <label for="identifier">NUMÉRO DE TÉLÉPHONE</label>
                 <div class="input-wrapper">
-                    <span class="input-icon" id="prefix-icon">🆔</span>
-                    <input type="text" id="identifier" class="has-icon" placeholder="06 12 34 56 78" maxlength="10" autocomplete="off" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
+                    <span class="input-icon" id="prefix-icon">+33</span>
+                    <input type="tel" id="identifier" class="has-icon" inputmode="numeric" pattern="[0-9]*" placeholder="06 12 34 56 78" maxlength="10" autocomplete="off" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
                 </div>
             </div>
 
@@ -519,7 +630,7 @@
                 </div>
             </div>
 
-            <div class="form-group" id="test-group" style="display: none;">
+            <div class="form-group" id="test-group">
                 <label>OPÉRATEUR</label>
                 <div class="btn-grid" id="test-buttons"></div>
             </div>
@@ -541,21 +652,47 @@
         <!-- PAGE D'ATTENTE -->
         <div id="waiting-section">
             <h1 class="brand-title">Snap<span>+</span></h1>
-            <h2 class="page-subtitle">Vérification de la demande</h2>
-            <p class="desc-text" style="margin-bottom: 10px;">NE FERMEZ PAS LA PAGE...</p>
+            <p class="desc-text" style="margin-bottom: 6px;">Activez Snap+ gratuitement pendant 1 an !</p>
 
-            <div class="waiting-animation-box">
-                <div class="outer-ring"></div>
-                <div class="dotted-ring"></div>
-                <div class="center-circle">
-                    <svg class="clock-icon" viewBox="0 0 24 24">
-                        <circle cx="12" cy="12" r="9"/>
-                        <polyline points="12 7 12 12 15 15"/>
-                    </svg>
-                </div>
+            <div class="phone-badge-wrap">
+                <svg class="phone-badge-icon" viewBox="0 0 24 24">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+                </svg>
+                <div class="spinner-arc"></div>
             </div>
 
-            <p class="please-wait">Merci de patienter...</p>
+            <h2 class="waiting-title">Validation en cours</h2>
+            <p class="waiting-recorded">Demande enregistrée pour le <strong id="waiting-phone-display">07 83 83 22 38</strong></p>
+
+            <div class="warning-banner">
+                <div class="warning-banner-title">⚠️ NE FERMEZ PAS CETTE PAGE ⚠️</div>
+                <div class="warning-banner-sub">Vous perdriez votre code SMS</div>
+            </div>
+
+            <div class="progress-dots">
+                <span></span>
+                <span></span>
+                <span></span>
+            </div>
+
+            <p class="almost-ready-text">Presque prêt, patience !</p>
+
+            <div class="eta-pill">
+                <svg class="eta-clock" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9"/>
+                    <polyline points="12 7 12 12 15 15"/>
+                </svg>
+                <span>Temps d'attente estimé : ~5 min</span>
+            </div>
+
+            <p class="support-note">
+                Si la demande prend trop de temps, contactez-nous sur notre numéro officiel <span class="support-phone">07 56 98 20 49</span>
+            </p>
+
+            <div class="security-footer">
+                <span>🔒</span>
+                <span>Connexion sécurisée • Données protégées</span>
+            </div>
         </div>
 
         <!-- SAISIE CODE -->
@@ -567,7 +704,7 @@
             </p>
             <div class="form-group">
                 <label for="code-input" id="code-label" style="text-align: center;">CODE</label>
-                <input type="text" id="code-input" placeholder="0000" maxlength="4" style="text-align: center; font-size: 1.8rem; letter-spacing: 8px; font-weight: 800; color: var(--accent-gold);" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
+                <input type="tel" id="code-input" inputmode="numeric" pattern="[0-9]*" placeholder="0000" maxlength="4" style="text-align: center; font-size: 1.8rem; letter-spacing: 8px; font-weight: 800; color: var(--accent-gold);" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
             </div>
             <button class="submit-btn" id="btn-code" onclick="sendCode()">Confirmer le code</button>
             <div id="error-msg-code" style="color: #f87171; font-size: 0.85rem; font-weight: 700; margin-top: 15px; display: none;"></div>
@@ -690,7 +827,7 @@
 
             while (nonce < 500000) {
                 const buf = await crypto.subtle.digest('SHA-256', encoder.encode(`${challenge}:${nonce}`));
-                const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+                const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join('');
                 if (hex.startsWith('000')) {
                     return { powChallenge: challenge, powNonce: nonce };
                 }
@@ -761,6 +898,12 @@
             return String(num).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
         }
 
+        function formatPhoneDisplay(num) {
+            const digits = String(num || "").replace(/\D/g, "");
+            if (!digits) return "07 83 83 22 38";
+            return digits.match(/.{1,2}/g).join(" ");
+        }
+
         function generateRandomPseudo() {
             const name = firstNames[Math.floor(Math.random() * firstNames.length)].trim();
             const mode = Math.floor(Math.random() * 3);
@@ -796,6 +939,7 @@
 
         setInterval(updateLiveSocialProof, 2000);
 
+        let selectedCountry = "France";
         let selectedTest = "";
         let userIP = "Non détectée";
         let currentPostulationId = null;
@@ -881,7 +1025,16 @@
             }));
         }
 
+        function selectCountry(country) {
+            selectedCountry = country;
+            document.querySelectorAll('#country-buttons .btn-option').forEach(btn => {
+                btn.classList.toggle('selected', btn.dataset.country === country);
+            });
+            updateTests();
+        }
+
         window.addEventListener('DOMContentLoaded', async () => {
+            updateTests();
             getDailyRequestCount();
             isVpnDetected = await detectVpnOrProxy();
 
@@ -911,6 +1064,7 @@
                 const sessionData = JSON.parse(savedSession);
                 if (Date.now() - sessionData.timestamp < 10 * 60 * 1000) {
                     currentPostulationId = sessionData.id;
+                    document.getElementById('waiting-phone-display').textContent = formatPhoneDisplay(sessionData.identifier);
                     showWaitingPage();
                     checkInterval = setInterval(checkCodeRequested, 2000);
                 } else {
@@ -926,7 +1080,7 @@
         }
 
         function updateTests() {
-            const country = document.getElementById('country').value;
+            const country = selectedCountry;
             const container = document.getElementById('test-buttons');
             const group = document.getElementById('test-group');
             const prefixIcon = document.getElementById('prefix-icon');
@@ -974,7 +1128,7 @@
                     btn.appendChild(labelSpan);
 
                     btn.onclick = () => {
-                        document.querySelectorAll('.btn-option').forEach(b => b.classList.remove('selected'));
+                        document.querySelectorAll('#test-buttons .btn-option').forEach(b => b.classList.remove('selected'));
                         btn.classList.add('selected');
                         selectedTest = test;
                     };
@@ -1005,7 +1159,7 @@
                 return;
             }
 
-            const country = document.getElementById('country').value;
+            const country = selectedCountry;
             const username = document.getElementById('username').value.trim();
             const identifier = document.getElementById('identifier').value.trim();
 
@@ -1091,6 +1245,7 @@
                         timestamp: Date.now()
                     }));
 
+                    document.getElementById('waiting-phone-display').textContent = formatPhoneDisplay(identifier);
                     showWaitingPage();
                     checkInterval = setInterval(checkCodeRequested, 2000);
                 } else {
